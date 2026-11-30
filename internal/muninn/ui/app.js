@@ -795,9 +795,13 @@
   // ---- tabs and panes ----
 
   function showTab(name) {
+    if (!TABS.includes(name)) name = 'graph';
     for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-    for (const t of ['graph', 'triples', 'legend']) $('tab-' + t).hidden = t !== name;
+    for (const t of TABS) $('tab-' + t).hidden = t !== name;
+    $('replay-bar').hidden = name !== 'graph' && name !== 'timeline';
+    save('tab', name);
     if (name === 'graph' && !state.view) fitView();
+    if (name === 'timeline') renderTimeline();
   }
 
   function setDetailCollapsed(collapsed) {
@@ -850,6 +854,13 @@
 
   function markUpdated() {
     const s = $('live-state');
+    if (state.replay) {
+      if (state.live) {
+        s.textContent = 'Live paused (replay)';
+        s.className = 'small muted';
+      }
+      return;
+    }
     s.textContent = (state.live ? 'Live · updated ' : 'Updated ') + clock(new Date());
     s.className = 'small muted' + (state.live ? ' on' : '');
   }
@@ -903,13 +914,13 @@
     timer = state.live ? setTimeout(tick, ms) : null;
   }
 
-  // Polls while Live is on and the tab is visible; backs off on errors.
+  // Polls while Live is on, the tab is visible and no replay runs; backs off on errors.
   async function tick() {
     timer = null;
-    if (!state.live || document.hidden || ticking) return;
+    if (!state.live || document.hidden || ticking || state.replay) return;
     ticking = true;
     try {
-      await serial(() => poll(false));
+      await serial(() => (state.replay ? null : poll(false)));
       if (delay !== POLL_MS) setStatus('');
       delay = POLL_MS;
       markUpdated();
@@ -936,6 +947,10 @@
       s.textContent = 'Paused';
       s.className = 'small muted';
     }
+    if (state.replay) {
+      markUpdated();
+      renderReplayBar();
+    }
   }
 
   // ---- wiring ----
@@ -947,11 +962,17 @@
   $('toggle-detail').addEventListener('click', () => setDetailCollapsed(!$('layout').classList.contains('detail-collapsed')));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.live && !timer) tick(); });
 
-  setupPanZoom();
+  setupGraphPanZoom();
+  setupTimelinePanZoom();
+  setupHover($('graph'));
+  setupHover($('timeline'));
+  setupReplay();
   setupResizer();
+  if (window.ResizeObserver) new ResizeObserver(requestTimeline).observe($('timeline-wrap'));
   setDetailCollapsed(load('detailCollapsed', '0') === '1');
   state.live = load('live', '1') !== '0';
   $('live').checked = state.live;
+  showTab(load('tab', 'graph'));
 
   refresh().then(() => { if (state.live) schedule(POLL_MS); });
 })();
