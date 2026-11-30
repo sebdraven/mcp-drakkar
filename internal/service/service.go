@@ -17,6 +17,12 @@ import (
 	"time"
 
 	"github.com/sebdraven/mcp-drakkar/internal/drakkar"
+<<<<<<< Updated upstream
+	"github.com/sebdraven/mcp-drakkar/internal/ledger"
+||||||| Stash base
+=======
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+>>>>>>> Stashed changes
 	"github.com/sebdraven/mcp-drakkar/internal/version"
 )
 
@@ -76,6 +82,15 @@ type Service struct {
 	timeouts Timeouts
 	jobs     *jobs
 
+<<<<<<< Updated upstream
+	// nil when the reasoning ledger is off.
+	ledger *ledger.Store
+||||||| Stash base
+=======
+	// nil when Muninn is off.
+	muninn *muninn.Store
+>>>>>>> Stashed changes
+
 	mu      sync.Mutex
 	version string
 }
@@ -84,6 +99,23 @@ type Service struct {
 func New(t Timeouts) *Service {
 	return &Service{timeouts: t, jobs: newJobs(intEnv("DRAKKAR_MAX_JOBS", defaultMaxJobs))}
 }
+
+<<<<<<< Updated upstream
+// UseLedger records every call that writes envelope.json as an observation in
+// l. Set it before serving; nil leaves the ledger off.
+func (s *Service) UseLedger(l *ledger.Store) { s.ledger = l }
+
+// Ledger is nil when the reasoning ledger is off.
+func (s *Service) Ledger() *ledger.Store { return s.ledger }
+||||||| Stash base
+=======
+// UseMuninn records every call that writes envelope.json as an observation in
+// l. Set it before serving; nil leaves Muninn off.
+func (s *Service) UseMuninn(l *muninn.Store) { s.muninn = l }
+
+// Muninn is nil when Muninn is off.
+func (s *Service) Muninn() *muninn.Store { return s.muninn }
+>>>>>>> Stashed changes
 
 // timeout picks the class timeout unless the caller overrode it.
 func (s *Service) timeout(class time.Duration, override *int) time.Duration {

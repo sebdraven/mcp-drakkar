@@ -258,6 +258,22 @@ func (s *Service) runJob(ctx context.Context, j *job, fn func(context.Context) (
 	if werr != nil {
 		s.jobs.addNote(j, werr.Error())
 	}
+	id, lerr := s.observe(ctx, rec, j.info.Tool, j.info.JobID)
+	switch {
+	case lerr != nil && env != nil:
+<<<<<<< Updated upstream
+		env.note(ledgerNote(lerr))
+	case lerr != nil:
+		s.jobs.addNote(j, ledgerNote(lerr))
+||||||| Stash base
+=======
+		env.note(muninnNote(lerr))
+	case lerr != nil:
+		s.jobs.addNote(j, muninnNote(lerr))
+>>>>>>> Stashed changes
+	case id != "" && env != nil:
+		env.ObservationID = id
+	}
 	s.jobs.finish(j, env, err)
 	s.writeJob(j)
 }

@@ -17,6 +17,15 @@ type Envelope struct {
 	ReportPath string   `json:"report_path,omitempty"`
 	Written    []string `json:"written,omitempty"`
 	Notes      []string `json:"notes,omitempty"`
+
+	// ObservationID is set after envelope.json is written, so that file never
+<<<<<<< Updated upstream
+	// carries it: its hash is what the ledger recorded.
+||||||| Stash base
+=======
+	// carries it: its hash is what Muninn recorded.
+>>>>>>> Stashed changes
+	ObservationID string `json:"observation_id,omitempty"`
 }
 
 type Meta struct {
