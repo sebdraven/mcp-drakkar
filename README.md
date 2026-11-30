@@ -66,21 +66,22 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.19.0
+mcp-drakkar 0.20.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.10.0 (local build, sha256 4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b; build commit unverified)
+drakkar tested: 0.11.0 (local build, sha256 3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9; build commit unverified)
 ```
 
 `drakkar tested` identifies the exact Drakkar binary used for compatibility
 validation. The current surface is checked against a local source build of
-0.10.0, including the callgraph flags, stack-reload aliases
+0.11.0, including the callgraph flags, stack-reload aliases
 in native slices and the refined fragment rules in async graphs. Its build
-commit is unverified; it is not claimed to be the official v0.10.0 artefact.
+commit is unverified; it is not claimed to be the official v0.11.0 artefact.
 Its macOS ARM64 SHA-256 is
-`4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b`.
-Drakkar 0.11.0 is planned, not yet validated by these checks.
+`3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9`.
+The 0.11.0 DEX-origin and full-descriptor additions were reviewed; the checks
+below cover only the existing flag and targeted output contracts.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
