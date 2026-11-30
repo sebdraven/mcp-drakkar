@@ -83,8 +83,24 @@ jobs:
 
       - run: go build -trimpath -o bin/mcp-drakkar ./cmd/mcp-drakkar
 
+<<<<<<< Updated upstream
+      - run: go build -trimpath -o bin/drakkar-ledger ./cmd/drakkar-ledger
+||||||| Stash base
+=======
+      - run: go build -trimpath -o bin/drakkar-muninn ./cmd/drakkar-muninn
+>>>>>>> Stashed changes
+
       - name: version reports itself
         run: ./bin/mcp-drakkar -version
+
+<<<<<<< Updated upstream
+      - name: drakkar-ledger version reports itself
+        run: ./bin/drakkar-ledger -version
+||||||| Stash base
+=======
+      - name: drakkar-muninn version reports itself
+        run: ./bin/drakkar-muninn -version
+>>>>>>> Stashed changes
 
   # Static analysis of the workflows themselves. A pipeline is an execution
   # environment with a token attached, so it gets the same scrutiny as the code.
