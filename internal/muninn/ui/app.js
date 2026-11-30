@@ -215,6 +215,76 @@
     return lines.length ? lines : [''];
   }
 
+  function svgText(x, y, text, cls, anchor) {
+    const t = svgEl('text', { x, y, class: cls, 'text-anchor': anchor || 'start' });
+    t.textContent = text;
+    return t;
+  }
+
+  function arrowDefs(prefix) {
+    const defs = svgEl('defs');
+    for (const t of EDGE_TYPES) {
+      const m = svgEl('marker', { id: `${prefix}-arrow-${t}`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+      m.append(svgEl('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow arrow-' + t }));
+      defs.append(m);
+    }
+    return defs;
+  }
+
+  // A visible path plus a wide transparent one that takes the hover.
+  function edgeEl(e, d, prefix) {
+    const g = svgEl('g', { class: 'edge-g', 'data-from': e.from, 'data-to': e.to, 'data-type': e.type });
+    g.append(svgEl('path', { d, class: 'edge-hit' }),
+      svgEl('path', { d, class: 'edge edge-' + e.type, 'marker-end': `url(#${prefix}-arrow-${e.type})` }));
+    return g;
+  }
+
+  // ---- time ----
+
+  // Muninn stamps carry nanoseconds; Date.parse is only specified down to milliseconds.
+  function parseTime(iso) {
+    return Date.parse(String(iso || '').replace(/(\.\d{3})\d+/, '$1'));
+  }
+
+  function shortIdText(id) {
+    return String(id || '').slice(-8);
+  }
+
+  function fmtDuration(ms) {
+    if (ms < 10000) return (ms / 1000).toFixed(1) + ' s';
+    const s = Math.round(ms / 1000);
+    if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    if (s < 86400) return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+    return Math.floor(s / 86400) + ' d ' + Math.floor((s % 86400) / 3600) + ' h';
+  }
+
+  function eventClock(t) {
+    const evs = state.events;
+    const d = new Date(t);
+    const oneDay = evs.length && new Date(evs[0].t).toDateString() === new Date(evs[evs.length - 1].t).toDateString();
+    return oneDay ? clock(d) : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'medium' });
+  }
+
+  // ---- tooltip ----
+
+  const tipEl = $('tip');
+
+  function placeTip(ev) {
+    const x = Math.max(4, Math.min(ev.clientX + 14, window.innerWidth - tipEl.offsetWidth - 8));
+    tipEl.style.left = x + 'px';
+    tipEl.style.top = (ev.clientY + 16) + 'px';
+  }
+
+  function showTip(ev, text) {
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    placeTip(ev);
+  }
+
+  function hideTip() {
+    tipEl.hidden = true;
+  }
+
   // ---- sessions ----
 
   function sessionsSignature(list) {
