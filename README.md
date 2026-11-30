@@ -28,6 +28,7 @@ hand and pasting the output into a conversation:
 - [The answer](#the-answer)
 - [Background jobs](#background-jobs)
 - [Reading a sample through its bundle](#reading-a-sample-through-its-bundle)
+- [Java call graph around a method](#java-call-graph-around-a-method)
 - [Native code](#native-code)
 - [Muninn, the reasoning record](#muninn-the-reasoning-record)
 - [Design rules](#design-rules)
@@ -65,21 +66,24 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.17.6
+mcp-drakkar 0.18.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.9.0 (dbb33076d7709c2c047d5070b2c2db3c957ec47b)
+drakkar tested: 0.9.0 (ad1d0355f3abfe0f6c9394a771695fc0ae5fde9d, local source build with callgraph)
 ```
 
 `drakkar tested` identifies the exact Drakkar source used for compatibility
-validation. The current surface is checked against 0.9.0, including stack-reload
-aliases in native slices and the refined fragment rules in async graphs.
-The official macOS ARM64 release binary and the locally resolved 0.9.0 build
-both passed these targeted checks. The commit above identifies the official
-release; the local build does not expose its source commit.
-Drakkar 0.9.0 also updates DEX decompilation and fidelity reporting; these
-checks do not validate those modes or all APK analysis modes.
+validation. The current surface is checked against a local source build of
+0.9.0 at the commit above, including the callgraph flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. This is not
+the official v0.9.0 release: that release predates the callgraph mode.
+The build was produced with `cargo build --locked --release` from a clean
+`feat/callgraph-slice` checkout; its macOS ARM64 SHA-256 is
+`be6532cb0cbc68c83aeda4617ec5af2eabc87f36c31154943b23d67316f63f61`.
+The real callgraph check covers a missing target in a generated empty DEX,
+not non-empty graph traversal. These checks do not validate DEX decompilation,
+fidelity reporting or all APK analysis modes.
 The older version requirements mentioned below describe when individual modes
 first became available, not the current validation target.
 
@@ -130,7 +134,7 @@ table is the map.
 | Tool | What it answers |
 |---|---|
 | `drakkar_version` | which Drakkar is in use, which one this server was written against, the timeouts, and where output lands by default — call it first when something refuses |
-| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`; reads no sample |
+| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`, `callgraph`; reads no sample |
 
 **Manifest, signature, dating**
 
@@ -152,6 +156,7 @@ table is the map.
 | `drakkar_api_surface` | the protocol the sample declares: Retrofit verbs and routes, `@Path`/`@Query` names, Gson `@SerializedName` keys |
 | `drakkar_orphan_audit` | methods unreachable from the roots, in islands, over four root stages |
 | `drakkar_probe_api` | is this one API a graph node, and is it reachable, with paths |
+| `drakkar_callgraph` | callers and callees of one method, with call-site offsets and paths from the roots, addressed like a Muninn java anchor — [details](#java-call-graph-around-a-method) |
 
 **Bundle** — see [below](#reading-a-sample-through-its-bundle)
 
@@ -408,6 +413,71 @@ From 0.3.0, `bundle.json` also carries `schema_version` (the version of the
 bundle's structure), `input_size` (bytes) and `rules_hash` (the whole SHA-256
 of the rule set and MITRE catalogue behind `rules.json`, null when `rules.json`
 is null). They come back unfiltered in `result.bundle`.
+
+## Java call graph around a method
+
+`drakkar_callgraph` runs `drakkar <path> --callgraph=<class>-><method>`: a
+slice of the DEX call graph around one method — its callers and callees up to a
+depth, each edge with the bytecode offset of its call site, and the paths that
+reach the method from the roots. A Drakkar without the mode refuses the option,
+and its message comes back verbatim in the notes.
+
+```text
+drakkar_callgraph {"path": "/corpus/sample.apk", "out_dir": "/cases/2026-11/callgraph",
+                   "class": "Lcom/x/Y;", "method": "a(Ljava/lang/String;)V",
+                   "direction": "callers", "depth": 3}
+→ argv: /corpus/sample.apk --callgraph=Lcom/x/Y;->a(Ljava/lang/String;)V
+        --callgraph-depth=3 --callgraph-direction=callers
+        --format=json --json-out=/cases/2026-11/callgraph/report.json
+  result: mode, input, query, target, roots (without paths), counts,
+          truncated, frontier_remaining
+  tails.nodes, tails.edges, tails.roots.paths
+  report_path = /cases/2026-11/callgraph/report.json
+```
+
+| Parameter | |
+|---|---|
+| `path` | required, absolute: one APK or one raw DEX |
+| `class` | required: the class descriptor as read in the DEX, `Lcom/x/Y;` |
+| `method` | required: name and descriptor, `a(Ljava/lang/String;)V`, or the name alone |
+| `depth` | `--callgraph-depth`: how many call levels to walk |
+| `direction` | `--callgraph-direction`: `callers`, `callees` or `both` |
+| `max_nodes` | `--callgraph-max-nodes`: the node cap past which Drakkar stops expanding |
+| `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_probe_api`, timeout class included; `max_rows` cuts `nodes`, `edges` and `roots.paths` each |
+
+A parameter left out adds no option, so Drakkar's default applies. The server
+checks the form only — `class` shaped `L…;`, `method` with no space and no
+`->`, `depth` not negative, `max_nodes` at least 1 — and leaves every other
+refusal to Drakkar.
+
+**Muninn.** `class` and `method` take exactly the values of the `class` and
+`method` fields of a Muninn `java` anchor. A claim anchored on a method can
+therefore cite, in `supports`, the `observation_id` of the `drakkar_callgraph`
+call made with that anchor's `class` and `method`: the observation that shows
+the method's call graph. The anchor's outer hash is checked against the file
+passed in `path`, as for any other observation.
+
+`target` comes back whole in the head, `target.nodes` and
+`target.defined_descriptors` included. `overloads_merged` is always true:
+Drakkar keys nodes on `class->name`, so every overload of a name is one node,
+whose callers and callees are mixed in the slice, and giving the descriptor does
+not separate them. `target.defined_descriptors` lists the overloads actually
+defined in the DEX.
+
+The notes say when the slice must be read with care: `target.found` false (the
+method is not a node of the graph; a non-empty `target.defined_descriptors`
+then means the method is defined but has no edge at all), `truncated` true (with
+`frontier_remaining`, the nodes left unexplored; `max_nodes` raises the cap),
+two or more `target.defined_descriptors` (the overloads mixed in one node),
+`descriptor_matches` false (the descriptor given is not the one the node
+carries, that of the method's first appearance in the graph — which does not
+mean the overload is absent; `target.defined_descriptors` says whether it is
+defined).
+
+`drakkar_legend` with topic `callgraph` prints Drakkar's own definition of every
+field and of the limits: overloads are merged, and virtual dispatch, reflection
+and calls through native code are not followed. A missing edge is therefore
+never a proof that the call does not happen. Read it before interpreting a slice.
 
 ## Native code
 
@@ -1469,8 +1539,8 @@ against a stub `drakkar` script, the output directory on a temporary directory,
 and the tool registration over an in-memory MCP transport. So CI needs no Rust
 toolchain, no samples, and no macOS.
 
-For opt-in compatibility checks, build or obtain the Drakkar 0.9.0 binary first,
-then run:
+For opt-in compatibility checks, first build the Drakkar revision identified
+by `drakkar tested` above (the official v0.9.0 lacks callgraph), then run:
 
 ```sh
 DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./internal/service -run TestCompatibility -v -count=1
@@ -1479,7 +1549,9 @@ DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./intern
 These tests check that every whitelisted flag appears in the CLI help, verify
 the reported version, and run the real native slice and async-graph tools on a
 generated AArch64 ELF. They assert both aliased and exact sources, alias notes,
-fragment edge lifting and retention of standalone function edges. No corpus,
+fragment edge lifting and retention of standalone function edges. They also
+run callgraph on a generated empty DEX and check the missing-target JSON,
+head/tail split and explanatory note. No corpus,
 network analysis, installation or Rust build is performed by the tests.
 The normal suite separately covers `alias_depth`, truncation and report parsing
 with fixtures. This is targeted native compatibility validation, not an

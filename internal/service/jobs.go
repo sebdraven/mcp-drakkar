@@ -144,6 +144,8 @@ func (r *jobs) addNote(j *job, note string) {
 
 // finish settles the state. done means drakkar ran and left an envelope, whose
 // drakkar.complete says whether the run was whole; failed means no envelope.
+// job.json is written before the lock is released, so the registry never
+// shows an end that job.json does not.
 func (r *jobs) finish(j *job, env *Envelope, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -169,6 +171,9 @@ func (r *jobs) finish(j *job, env *Envelope, err error) {
 		j.info.State = JobDone
 	}
 	j.cancel()
+	if werr := writeJSONAtomic(filepath.Join(j.info.OutDir, jobFile), j.snapshotLocked()); werr != nil {
+		j.notes = append(j.notes, fmt.Sprintf("job.json could not be updated, so it may lag behind this answer: %v", werr))
+	}
 }
 
 // requestCancel reports false when the job had already ended.
@@ -268,7 +273,6 @@ func (s *Service) runJob(ctx context.Context, j *job, fn func(context.Context) (
 		env.ObservationID = id
 	}
 	s.jobs.finish(j, env, err)
-	s.writeJob(j)
 }
 
 func (s *Service) writeJob(j *job) {

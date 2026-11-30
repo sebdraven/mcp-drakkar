@@ -289,6 +289,25 @@ func TestJobOutlivesItsRequestAndEndsWithItsEnvelope(t *testing.T) {
 	}
 }
 
+// job.json is written before the registry shows the end, so it is read once,
+// with no wait, as soon as the registry says done.
+func TestJobFileIsTerminalAsSoonAsTheRegistrySaysDone(t *testing.T) {
+	stubDrakkar(t, "printf 'sample\\tmotif\\tvalue\\na\\tb\\tc\\n'\n")
+	s, base := testService(t)
+	stopJobs(t, s)
+	out := filepath.Join(base, "out")
+
+	info := startStrings(t, s, context.Background(), base, out)
+	st := waitState(t, s, info.JobID, JobDone)
+	got := readJobFile(t, out)
+	if got.JobID != info.JobID || got.State != JobDone || got.FinishedAt == "" {
+		t.Fatalf("the registry says done but job.json = %+v", got)
+	}
+	if got.FinishedAt != st.Job.FinishedAt {
+		t.Errorf("job.json finished_at = %q, the registry's = %q", got.FinishedAt, st.Job.FinishedAt)
+	}
+}
+
 func TestJobCancelEndsAsCancelledWithItsEnvelope(t *testing.T) {
 	stubDrakkar(t, "exec sleep 30\n")
 	s, base := testService(t)

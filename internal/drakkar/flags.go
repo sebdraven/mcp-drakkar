@@ -166,6 +166,11 @@ func init() {
 	known["--disasm"] = optionalMultiFlag
 	known["--disasm-normalize"] = multiFlag
 	known["--api-surface"] = switchFlag
+	// Java call graph slice around one method.
+	known["--callgraph"] = valueFlag
+	known["--callgraph-depth"] = valueFlag
+	known["--callgraph-direction"] = valueFlag
+	known["--callgraph-max-nodes"] = valueFlag
 
 	// Decompilation and bundle, since 0.2.0
 	known["--decompile"] = optionalMultiFlag

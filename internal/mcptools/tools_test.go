@@ -21,6 +21,7 @@ var wantTools = []string{
 	"drakkar_bundle",
 	"drakkar_bundle_class",
 	"drakkar_bundle_index",
+	"drakkar_callgraph",
 	"drakkar_cert",
 	"drakkar_dart_snapshot",
 	"drakkar_dating",
@@ -267,14 +268,14 @@ func TestLongToolsTakeBackground(t *testing.T) {
 		"drakkar_native_strings", "drakkar_native_symex", "drakkar_native_xrefs",
 		"drakkar_native_words", "drakkar_native_vtables", "drakkar_native_labels",
 		"drakkar_native_find", "drakkar_native_slice", "drakkar_native_async_graph",
-		"drakkar_native_fields",
+		"drakkar_native_fields", "drakkar_callgraph",
 	} {
 		tool, ok := got[name]
 		if !ok {
 			t.Errorf("tool %q is missing", name)
 			continue
 		}
-		if strings.HasPrefix(name, "drakkar_native_") && !strings.Contains(Instructions, name) {
+		if (strings.HasPrefix(name, "drakkar_native_") || name == "drakkar_callgraph") && !strings.Contains(Instructions, name) {
 			t.Errorf("the instructions do not list %q among the long tools", name)
 		}
 		schema, err := json.Marshal(tool.InputSchema)
