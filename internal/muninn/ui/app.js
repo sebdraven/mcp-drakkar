@@ -275,10 +275,12 @@
   }
 
   function selectSession(id) {
+    stopReplay();
     return serial(async () => {
       state.sessionId = id;
       state.selected = null;
       state.view = null;
+      state.tl = null;
       state.known = { sessionId: null, ids: new Set() };
       renderSessions();
       renderSessionHead();
@@ -297,9 +299,7 @@
 
     const scroll = { triples: $('triples-scroll').scrollTop, detail: $('detail-pane').scrollTop };
 
-    state.graph = g;
-    state.claims = new Map(g.claims.map((c) => [c.id, c]));
-    state.observations = new Map(g.observations.map((o) => [o.id, o]));
+    indexGraph(g);
 
     const ids = new Set([...g.observations.map((o) => o.id), ...g.claims.map((c) => c.id), ...g.triples.map((t) => t.id)]);
     state.fresh = new Set();
@@ -308,7 +308,9 @@
 
     renderSessionHead();
     renderGraph(g);
+    renderTimeline();
     renderTriples();
+    renderReplayBar();
     state.fresh = new Set();
 
     const sel = state.selected;
@@ -328,6 +330,73 @@
       $('triples-scroll').scrollTop = scroll.triples;
       $('detail-pane').scrollTop = scroll.detail;
     }
+  }
+
+  // ---- session data ----
+
+  function indexGraph(g) {
+    state.graph = g;
+    state.claims = new Map(g.claims.map((c) => [c.id, c]));
+    state.observations = new Map(g.observations.map((o) => [o.id, o]));
+    state.events = buildEvents(g);
+    state.eventById = new Map(state.events.map((e) => [e.id, e]));
+    state.retractedBy = new Map();
+    for (const c of g.claims) if (c.retracted_by) state.retractedBy.set(c.id, c.retracted_by);
+    for (const e of g.edges) if (e.type === 'retracts' && !state.retractedBy.has(e.to)) state.retractedBy.set(e.to, e.from);
+  }
+
+  function cmpStr(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  // Observations and claims by created_at; at the same instant observations
+  // first, then by id. The raw stamp breaks ties below the millisecond.
+  function buildEvents(g) {
+    const evs = [];
+    for (const o of g.observations) evs.push({ type: 'observation', id: o.id, iso: o.created_at || '', data: o, lane: 0 });
+    for (const c of g.claims) evs.push({ type: 'claim', id: c.id, iso: c.created_at || '', data: c, lane: 1 + Math.max(0, KINDS.indexOf(c.kind)) });
+    let first = Infinity;
+    for (const e of evs) {
+      e.t = parseTime(e.iso);
+      if (Number.isFinite(e.t)) first = Math.min(first, e.t);
+    }
+    for (const e of evs) if (!Number.isFinite(e.t)) e.t = Number.isFinite(first) ? first : 0;
+    evs.sort((a, b) => (a.t - b.t) || cmpStr(a.iso, b.iso)
+      || (a.type === b.type ? 0 : a.type === 'observation' ? -1 : 1) || cmpStr(a.id, b.id));
+    evs.forEach((e, i) => {
+      e.index = i;
+      e.sid = shortIdText(e.id);
+      const idW = textWidth(e.sid + ' ', FONT_TL);
+      e.text = wrapLines(e.type === 'observation' ? e.data.tool : e.data.text, FONT_TL, Math.max(32, TL.labelMax - idW), 1)[0];
+      e.labelW = idW + textWidth(e.text, FONT_TL);
+    });
+    return evs;
+  }
+
+  // Not yet created at the current replay step.
+  function isFuture(id) {
+    const r = state.replay;
+    if (!r) return false;
+    const e = state.eventById.get(id);
+    return !!e && e.index > r.k;
+  }
+
+  // In a replay, a claim is retracted from the step of its retraction on.
+  function isRetracted(id) {
+    const c = state.claims.get(id);
+    if (!c) return false;
+    const by = state.retractedBy.get(id);
+    if (!state.replay || !by || !state.eventById.has(by)) return c.status === 'retracted';
+    return !isFuture(by);
+  }
+
+  function willBeRetracted(id) {
+    const c = state.claims.get(id);
+    return !!c && (c.status === 'retracted' || state.retractedBy.has(id));
+  }
+
+  function laneClass(lane) {
+    return lane === 0 ? 'node-observation' : 'kind-' + KINDS[lane - 1];
   }
 
   // ---- graph ----
@@ -1473,11 +1542,15 @@
     const listChanged = sig !== state.sessionsSig;
     state.sessionsSig = sig;
     if (state.sessionId && !list.some((s) => s.id === state.sessionId)) {
+      const empty = { observations: [], claims: [], edges: [], anchors: [], triples: [] };
       state.sessionId = null;
+      indexGraph(empty);
       state.graph = null;
       state.selected = null;
-      renderGraph({ observations: [], claims: [], edges: [], anchors: [], triples: [] });
+      renderGraph(empty);
+      renderTimeline();
       renderTriples();
+      renderReplayBar();
       $('detail').replaceChildren(el('p', { class: 'muted' }, 'Click a node.'));
     }
     if (listChanged) {
