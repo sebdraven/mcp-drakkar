@@ -47,13 +47,7 @@ Any call that may run past a minute — a bulk directory, drakkar_diff_matrix, d
 
 Flags with a Drakkar default are omitted unless you set them, so Drakkar decides. SHA-256 values are never truncated, here or anywhere in the output.
 
-<<<<<<< Updated upstream
-When the reasoning ledger is on (DRAKKAR_LEDGER_DB), call trace_session_start at the start of an analysis: every Drakkar call is then recorded by the server as an observation, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.`
-||||||| Stash base
-Flags with a Drakkar default are omitted unless you set them, so Drakkar decides. SHA-256 values are never truncated, here or anywhere in the output.`
-=======
 When Muninn, the reasoning record, is on (DRAKKAR_MUNINN_DB), call trace_session_start at the start of an analysis: every Drakkar call is then recorded by the server as an observation, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.`
->>>>>>> Stashed changes
 
 type registry struct{ svc *service.Service }
 
@@ -408,13 +402,7 @@ func Register(s *mcp.Server, svc *service.Service) {
 		Description: "Report a background job by job_id, from this server's registry, or by out_dir, from the job.json and envelope.json written there, which also works after a restart of the server. " +
 			"Gives the state (running, done, failed, cancelled), the elapsed time and, once the job has ended, the envelope the original tool built, cut by that call's max_rows. " +
 			"done means drakkar ran to an end, not that the run was whole: read envelope.drakkar.complete. A job.json still at running that no server holds any more is reported as orphaned: its output is partial and nothing will finish it. " +
-<<<<<<< Updated upstream
-			"When the reasoning ledger recorded the job, the envelope from the registry carries its observation_id; the one read back from out_dir does not.",
-||||||| Stash base
-			"done means drakkar ran to an end, not that the run was whole: read envelope.drakkar.complete. A job.json still at running that no server holds any more is reported as orphaned: its output is partial and nothing will finish it.",
-=======
 			"When Muninn, the reasoning record, recorded the job, the envelope from the registry carries its observation_id; the one read back from out_dir does not.",
->>>>>>> Stashed changes
 	}, r.jobStatus)
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -430,12 +418,7 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"No envelope: drakkar_job_status gives that for one job. Jobs from an earlier server process are not listed; their job.json in out_dir is.",
 	}, r.jobList)
 
-<<<<<<< Updated upstream
-	registerTrace(s, svc.Ledger())
-||||||| Stash base
-=======
 	registerTrace(s, svc.Muninn())
->>>>>>> Stashed changes
 }
 
 // run sends every call that invokes drakkar through Service.Do, which writes
