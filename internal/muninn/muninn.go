@@ -258,9 +258,9 @@ func schemaStatements() []string {
 		`CREATE TRIGGER sessions_close_only BEFORE UPDATE ON sessions
 			WHEN OLD.closed_at IS NOT NULL OR NEW.closed_at IS NULL
 				OR NEW.id IS NOT OLD.id OR NEW.title IS NOT OLD.title OR NEW.created_at IS NOT OLD.created_at
-			BEGIN SELECT RAISE(ABORT, 'a ledger session can only be closed, and only once'); END`,
+			BEGIN SELECT RAISE(ABORT, 'a Muninn session can only be closed, and only once'); END`,
 		`CREATE TRIGGER sessions_no_delete BEFORE DELETE ON sessions
-			BEGIN SELECT RAISE(ABORT, 'ledger sessions are never deleted'); END`,
+			BEGIN SELECT RAISE(ABORT, 'Muninn sessions are never deleted'); END`,
 	}
 	for _, table := range []string{"observations", "observation_inputs", "claims", "claim_supports", "claim_derivations", "anchors", "triples"} {
 		stmts = append(stmts,
