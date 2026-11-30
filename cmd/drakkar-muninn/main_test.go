@@ -224,6 +224,28 @@ func TestUIIsServedWithoutExternalResource(t *testing.T) {
 	}
 }
 
+// Live mode polls, but only with GET: no other method, no push channel.
+func TestUIOnlyReads(t *testing.T) {
+	path, _, _, _ := seed(t)
+	h := readOnlyHandler(t, path)
+	rec, _ := get(t, h, "GET", "/app.js", "127.0.0.1:8765")
+	js := rec.Body.String()
+	for _, bad := range []string{"POST", "PUT", "PATCH", "DELETE", "WebSocket", "EventSource", "sendBeacon", "innerHTML", "insertAdjacentHTML"} {
+		if strings.Contains(js, bad) {
+			t.Errorf("app.js uses %s", bad)
+		}
+	}
+	if !strings.Contains(js, "'/api/sessions'") {
+		t.Error("app.js does not poll /api/sessions")
+	}
+	rec, _ = get(t, h, "GET", "/", "127.0.0.1:8765")
+	for _, want := range []string{`id="live"`, `id="refresh"`, `id="resizer"`, `id="fit"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("index.html has no %s", want)
+		}
+	}
+}
+
 func TestExportSubcommands(t *testing.T) {
 	path, session, _, _ := seed(t)
 	var stdout, stderr bytes.Buffer
