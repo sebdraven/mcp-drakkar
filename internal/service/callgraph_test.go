@@ -11,20 +11,22 @@ import (
 
 const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
+const dexSHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 // Shaped like drakkar --callgraph --format json: query given by name alone, so
 // descriptor_matches is null; two overloads defined.
 const callgraphReportBody = `{"mode": "callgraph",
  "input": {"path": "/a.apk", "sha256": "` + emptySHA256 + `"},
  "query": {"method": "Lcom/x/Y;->a", "depth": 2, "direction": "both", "max_nodes": 3},
  "target": {"found": true,
-  "nodes": [{"signature": "Lcom/x/Y;->a(Ljava/lang/String;)V", "class": "Lcom/x/Y;", "name": "a", "descriptor": "(Ljava/lang/String;)V"}],
+  "nodes": [{"signature": "Lcom/x/Y;->a(Ljava/lang/String;)V", "class": "Lcom/x/Y;", "name": "a", "descriptor": "(Ljava/lang/String;)V", "dex": "classes.dex", "dex_sha256": "` + dexSHA256 + `", "descriptor_form": "full"}],
   "descriptor_matches": null, "overloads_merged": true, "defined_descriptors": ["(I)V", "(Ljava/lang/String;)V"]},
  "roots": {"roots_mode": "manifest", "target_is_root": false, "target_root_stage": null, "reachable_from_roots": true,
   "paths": [["Lcom/x/Main;->onCreate(Landroid/os/Bundle;)V", "Lcom/x/Y;->a(Ljava/lang/String;)V"]]},
  "nodes": [
-  {"signature": "Lcom/x/Main;->onCreate(Landroid/os/Bundle;)V", "class": "Lcom/x/Main;", "name": "onCreate", "descriptor": "(Landroid/os/Bundle;)V", "distance": -1, "side": "caller", "root_stage": "manifest", "external": false},
-  {"signature": "Lcom/x/Y;->a(Ljava/lang/String;)V", "class": "Lcom/x/Y;", "name": "a", "descriptor": "(Ljava/lang/String;)V", "distance": 0, "side": "target", "root_stage": null, "external": false},
-  {"signature": "Lcom/x/Z;->b()V", "class": "Lcom/x/Z;", "name": "b", "descriptor": "()V", "distance": 1, "side": "callee", "root_stage": null, "external": false}],
+  {"signature": "Lcom/x/Main;->onCreate(Landroid/os/Bundle;)V", "class": "Lcom/x/Main;", "name": "onCreate", "descriptor": "(Landroid/os/Bundle;)V", "distance": -1, "side": "caller", "root_stage": "manifest", "external": false, "dex": "classes.dex", "dex_sha256": "` + dexSHA256 + `", "descriptor_form": "full"},
+  {"signature": "Lcom/x/Y;->a(Ljava/lang/String;)V", "class": "Lcom/x/Y;", "name": "a", "descriptor": "(Ljava/lang/String;)V", "distance": 0, "side": "target", "root_stage": null, "external": false, "dex": "classes.dex", "dex_sha256": "` + dexSHA256 + `", "descriptor_form": "full"},
+  {"signature": "Lcom/x/Z;->b()V", "class": "Lcom/x/Z;", "name": "b", "descriptor": "()V", "distance": 1, "side": "callee", "root_stage": null, "external": false, "dex": "classes.dex", "dex_sha256": "` + dexSHA256 + `", "descriptor_form": "full"}],
  "edges": [{"from": "Lcom/x/Main;->onCreate(Landroid/os/Bundle;)V", "to": "Lcom/x/Y;->a(Ljava/lang/String;)V", "callsite_offset": 18},
            {"from": "Lcom/x/Y;->a(Ljava/lang/String;)V", "to": "Lcom/x/Z;->b()V", "callsite_offset": 4}],
  "counts": {"nodes": 3, "edges": 2, "by_distance": {"-1": 1, "0": 1, "1": 1}},
@@ -42,7 +44,8 @@ func callgraphReport(t *testing.T, found bool, descriptorMatches any, defined ..
 		if descriptorMatches == false {
 			desc = "(J)V"
 		}
-		m := map[string]any{"signature": "Lcom/x/Y;->a" + desc, "class": "Lcom/x/Y;", "name": "a", "descriptor": desc}
+		m := map[string]any{"signature": "Lcom/x/Y;->a" + desc, "class": "Lcom/x/Y;", "name": "a", "descriptor": desc,
+			"dex": "classes.dex", "dex_sha256": dexSHA256, "descriptor_form": "full"}
 		n := map[string]any{"distance": 0, "side": "target", "root_stage": nil, "external": false}
 		for k, v := range m {
 			n[k] = v
@@ -367,5 +370,150 @@ func TestLegendCallgraph(t *testing.T) {
 	}
 	if text := env.Result.(map[string]any)["text"]; !strings.Contains(text.(string), "CALLGRAPH LEGEND") {
 		t.Errorf("text = %v", text)
+	}
+}
+
+const (
+	shortyNote    = "descriptor_form shorty"
+	predatesNote  = "this drakkar predates them"
+	shadowedNote  = "(shadowed_in)"
+	shortyTailFmt = " defined nodes returned have descriptor_form shorty"
+)
+
+// shadow is one element of shadowed_in.
+func shadow(dex string) map[string]any {
+	return map[string]any{"dex": dex, "dex_sha256": emptySHA256}
+}
+
+// withTargetNode rewrites target.nodes[0] and the matching nodes[0] of a
+// callgraphReport body.
+func withTargetNode(t *testing.T, body string, edit func(map[string]any)) string {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	edit(doc["target"].(map[string]any)["nodes"].([]any)[0].(map[string]any))
+	edit(doc["nodes"].([]any)[0].(map[string]any))
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestCallgraphKeepsDexFieldsOfNodes(t *testing.T) {
+	body := withTargetNode(t, callgraphReport(t, true, true, "(I)V"), func(n map[string]any) {
+		n["shadowed_in"] = []any{shadow("classes3.dex")}
+	})
+	s, _ := testService(t)
+	env := &Envelope{}
+	if err := s.finishJSON(env, writeReport(t, body), "", callgraphInline, DefaultMaxRows); err != nil {
+		t.Fatal(err)
+	}
+	target := env.Result.(map[string]any)["target"].(map[string]any)
+	for name, n := range map[string]map[string]any{
+		"target.nodes": target["nodes"].([]any)[0].(map[string]any),
+		"nodes":        env.Tails["nodes"].Items[0].(map[string]any),
+	} {
+		if n["dex"] != "classes.dex" || n["dex_sha256"] != dexSHA256 || n["descriptor_form"] != "full" {
+			t.Errorf("%s lost a dex field: %v", name, n)
+		}
+		if sh, _ := n["shadowed_in"].([]any); len(sh) != 1 || sh[0].(map[string]any)["dex"] != "classes3.dex" {
+			t.Errorf("%s lost shadowed_in: %v", name, n)
+		}
+	}
+}
+
+func TestCallgraphNotesAnchorFields(t *testing.T) {
+	base := callgraphReport(t, true, true, "(I)V")
+	for name, c := range map[string]struct {
+		edit       func(map[string]any)
+		want, nope []string
+	}{
+		"full": {
+			func(map[string]any) {},
+			nil, []string{shortyNote, predatesNote, shadowedNote, shortyTailFmt},
+		},
+		"shorty": {
+			func(n map[string]any) { n["descriptor_form"] = "shorty"; n["descriptor"] = "VI" },
+			[]string{"target node Lcom/x/Y;->a(I)V has " + shortyNote, "1 of the 1" + shortyTailFmt}, []string{predatesNote},
+		},
+		"older drakkar": {
+			func(n map[string]any) { delete(n, "descriptor_form"); delete(n, "dex"); delete(n, "dex_sha256") },
+			[]string{predatesNote, "`; dex` lines of drakkar_disasm"}, []string{shortyNote, shadowedNote},
+		},
+		"shadowed": {
+			func(n map[string]any) { n["shadowed_in"] = []any{shadow("classes2.dex"), shadow("classes3.dex")} },
+			[]string{"class Lcom/x/Y; is also defined in classes2.dex, classes3.dex " + shadowedNote + ": the node was read from classes.dex"}, []string{shortyNote, predatesNote},
+		},
+		"empty shadowed_in": {
+			func(n map[string]any) { n["shadowed_in"] = []any{} },
+			nil, []string{shadowedNote},
+		},
+	} {
+		notes := callgraphNotes(t, withTargetNode(t, base, c.edit))
+		for _, w := range c.want {
+			if !strings.Contains(notes, w) {
+				t.Errorf("%s: no %q in %q", name, w, notes)
+			}
+		}
+		for _, n := range c.nope {
+			if strings.Contains(notes, n) {
+				t.Errorf("%s: unexpected %q in %q", name, n, notes)
+			}
+		}
+	}
+}
+
+// withNodes appends nodes to the nodes tail of a callgraphReport body.
+func withNodes(t *testing.T, body string, extra ...map[string]any) string {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	nodes := doc["nodes"].([]any)
+	for _, n := range extra {
+		nodes = append(nodes, n)
+	}
+	doc["nodes"] = nodes
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestCallgraphShortyNoteCountsDefinedNodesOnly(t *testing.T) {
+	external := func(sig string) map[string]any {
+		return map[string]any{"signature": sig, "class": "Ljava/lang/String;", "name": "length", "descriptor": "I",
+			"distance": 1, "side": "callee", "root_stage": nil, "external": true, "descriptor_form": "shorty"}
+	}
+	base := callgraphReport(t, true, true, "(I)V")
+
+	notes := callgraphNotes(t, withNodes(t, base, external("Ljava/lang/String;->length"), external("Ljava/lang/Object;->hashCode")))
+	if strings.Contains(notes, shortyTailFmt) || strings.Contains(notes, shortyNote) {
+		t.Errorf("external shorty nodes alone gave a note: %q", notes)
+	}
+
+	defined := map[string]any{"signature": "Lcom/x/Z;->b", "class": "Lcom/x/Z;", "name": "b", "descriptor": "VL",
+		"distance": 1, "side": "callee", "root_stage": nil, "external": false,
+		"dex": "classes.dex", "dex_sha256": dexSHA256, "descriptor_form": "shorty"}
+	notes = callgraphNotes(t, withNodes(t, base, external("Ljava/lang/String;->length"), defined))
+	if !strings.Contains(notes, "1 of the 2"+shortyTailFmt) {
+		t.Errorf("one defined shorty node among two defined: notes = %q", notes)
+	}
+}
+
+func TestCallgraphShadowedNoteNamesDexEntries(t *testing.T) {
+	notes := callgraphNotes(t, withTargetNode(t, callgraphReport(t, true, true, "(I)V"), func(n map[string]any) {
+		n["shadowed_in"] = []any{shadow("classes2.dex")}
+	}))
+	if !strings.Contains(notes, "also defined in classes2.dex "+shadowedNote) {
+		t.Errorf("shadowed_in note does not name classes2.dex: %q", notes)
+	}
+	if strings.Contains(notes, "map[") {
+		t.Errorf("shadowed_in note prints a map: %q", notes)
 	}
 }
