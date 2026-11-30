@@ -38,6 +38,8 @@ func registerTrace(s *mcp.Server, store *muninn.Store) {
 			"An id that does not exist or belongs to another session is refused. " +
 			"Each anchor must be read from an observation that actually shows that location, named by its observation_id. " +
 			"A java anchor carries the names as read in the DEX, never a deobfuscated or renamed one: class is a descriptor such as Lcom/x/Y;, method a name and descriptor such as a(Ljava/lang/String;)V, with dex, dex_sha256, and apk_sha256 unless the sample is a raw DEX. " +
+			"dex and dex_sha256 are read in the cited observation, never guessed: in the dex and dex_sha256 of a node of drakkar_callgraph (nodes or target.nodes), or in the `; dex <name> <sha256>` line of drakkar_disasm named by the class header's `[<dex>]`. " +
+			"method comes from a drakkar_callgraph node whose descriptor_form is full, or from the method line of drakkar_disasm; a shorty descriptor is not one. " +
 			"A native anchor carries elf, elf_sha256, arch and address, the virtual address as Drakkar reports it, load base 0, never rebased, and apk_sha256 unless the sample is a raw ELF. A resource anchor carries apk_sha256 and entry. " +
 			"The anchor's sample hash must be the SHA-256 of a file passed to drakkar in the cited observation, which the server hashed: apk_sha256 when given, otherwise dex_sha256 or elf_sha256 of the raw file. " +
 			"An observation with no hashed file input, such as a call on a directory, cannot carry an anchor. " +
