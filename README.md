@@ -66,21 +66,21 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.18.0
+mcp-drakkar 0.19.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.9.0 (ad1d0355f3abfe0f6c9394a771695fc0ae5fde9d, local source build with callgraph)
+drakkar tested: 0.10.0 (local build, sha256 4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b; build commit unverified)
 ```
 
-`drakkar tested` identifies the exact Drakkar source used for compatibility
+`drakkar tested` identifies the exact Drakkar binary used for compatibility
 validation. The current surface is checked against a local source build of
-0.9.0 at the commit above, including the callgraph flags, stack-reload aliases
-in native slices and the refined fragment rules in async graphs. This is not
-the official v0.9.0 release: that release predates the callgraph mode.
-The build was produced with `cargo build --locked --release` from a clean
-`feat/callgraph-slice` checkout; its macOS ARM64 SHA-256 is
-`be6532cb0cbc68c83aeda4617ec5af2eabc87f36c31154943b23d67316f63f61`.
+0.10.0, including the callgraph flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. Its build
+commit is unverified; it is not claimed to be the official v0.10.0 artefact.
+Its macOS ARM64 SHA-256 is
+`4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b`.
+Drakkar 0.11.0 is planned, not yet validated by these checks.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
@@ -1570,8 +1570,8 @@ against a stub `drakkar` script, the output directory on a temporary directory,
 and the tool registration over an in-memory MCP transport. So CI needs no Rust
 toolchain, no samples, and no macOS.
 
-For opt-in compatibility checks, first build the Drakkar revision identified
-by `drakkar tested` above (the official v0.9.0 lacks callgraph), then run:
+For opt-in compatibility checks, use the Drakkar binary identified
+by `drakkar tested` above, then run:
 
 ```sh
 DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./internal/service -run TestCompatibility -v -count=1
