@@ -8,26 +8,13 @@ import (
 	"os"
 	"path/filepath"
 
-<<<<<<< Updated upstream
-	"github.com/sebdraven/mcp-drakkar/internal/ledger"
-||||||| Stash base
-=======
 	"github.com/sebdraven/mcp-drakkar/internal/muninn"
->>>>>>> Stashed changes
 )
 
 // envelopeFile is the on-disk record of a call: the whole envelope, tails
 // included, written once drakkar has run, whether or not the answer ever
-<<<<<<< Updated upstream
-// reaches the client. The ledger reads it back under the same name.
-const envelopeFile = ledger.EnvelopeFile
-||||||| Stash base
-// reaches the client.
-const envelopeFile = "envelope.json"
-=======
 // reaches the client. Muninn reads it back under the same name.
 const envelopeFile = muninn.EnvelopeFile
->>>>>>> Stashed changes
 
 // Call says how to run one tool call. Tool names it in job records; with
 // Background the call is detached from the request and OutDir is required.
@@ -89,17 +76,6 @@ func (s *Service) Do(ctx context.Context, c Call, fn func(context.Context) (*Env
 	id, lerr := s.observe(ctx, rec, c.Tool, "")
 	switch {
 	case lerr != nil && env != nil:
-<<<<<<< Updated upstream
-		env.note(ledgerNote(lerr))
-	case lerr != nil:
-		log.Printf("%s: %s", c.Tool, ledgerNote(lerr))
-	case id != "" && env != nil:
-		env.ObservationID = id
-	case id != "" && err != nil:
-		// The client sees only the error, which then has to carry the id.
-		err = fmt.Errorf("%w (this call is recorded in the reasoning ledger as observation_id %s)", err, id)
-||||||| Stash base
-=======
 		env.note(muninnNote(lerr))
 	case lerr != nil:
 		log.Printf("%s: %s", c.Tool, muninnNote(lerr))
@@ -108,7 +84,6 @@ func (s *Service) Do(ctx context.Context, c Call, fn func(context.Context) (*Env
 	case id != "" && err != nil:
 		// The client sees only the error, which then has to carry the id.
 		err = fmt.Errorf("%w (this call is recorded in Muninn, the reasoning record, as observation_id %s)", err, id)
->>>>>>> Stashed changes
 	}
 	return env, err
 }

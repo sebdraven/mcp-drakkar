@@ -19,12 +19,7 @@ type Envelope struct {
 	Notes      []string `json:"notes,omitempty"`
 
 	// ObservationID is set after envelope.json is written, so that file never
-<<<<<<< Updated upstream
-	// carries it: its hash is what the ledger recorded.
-||||||| Stash base
-=======
 	// carries it: its hash is what Muninn recorded.
->>>>>>> Stashed changes
 	ObservationID string `json:"observation_id,omitempty"`
 }
 
