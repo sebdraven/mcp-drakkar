@@ -35,8 +35,40 @@
     </div>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="graph" aria-selected="true">Graph</button>
+      <button type="button" role="tab" data-tab="timeline" aria-selected="false">Timeline</button>
       <button type="button" role="tab" data-tab="triples" aria-selected="false">Triples</button>
       <button type="button" role="tab" data-tab="legend" aria-selected="false">Legend</button>
+    </div>
+
+    <div id="replay-bar" class="toolbar replay-bar" role="toolbar" aria-label="Replay">
+      <button id="replay-start" type="button" title="Replay the session event by event, in creation order" disabled>Replay</button>
+      <label class="small">Speed
+        <select id="replay-speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+          <option value="8">8×</option>
+        </select>
+      </label>
+      <label class="small">Pacing
+        <select id="replay-pacing">
+          <option value="even" selected>Even</option>
+          <option value="real">Real time</option>
+        </select>
+      </label>
+      <span id="replay-controls" class="replay-controls" hidden>
+        <button id="replay-first" type="button" class="icon" title="Jump to start (Home)" aria-label="Jump to start">⏮︎</button>
+        <button id="replay-back" type="button" class="icon" title="Step back (Left)" aria-label="Step back">‹</button>
+        <button id="replay-play" type="button" title="Play or pause (Space)">▶︎ Play</button>
+        <button id="replay-fwd" type="button" class="icon" title="Step forward (Right)" aria-label="Step forward">›</button>
+        <button id="replay-last" type="button" class="icon" title="Jump to end (End)" aria-label="Jump to end">⏭︎</button>
+        <input id="replay-scrub" type="range" min="1" max="1" step="1" value="1" aria-label="Replay position">
+        <span id="replay-readout" class="small"></span>
+        <span id="replay-note" class="small muted"></span>
+        <span id="replay-live" class="small muted" hidden>Live polling is paused while replaying.</span>
+        <button id="replay-stop" type="button" title="Leave the replay (Escape)">Stop replay</button>
+      </span>
     </div>
 
     <div id="tab-graph" class="tab" role="tabpanel">
@@ -44,9 +76,20 @@
         <button id="fit" type="button">Recenter</button>
         <span class="small muted">Wheel to zoom, drag to pan.</span>
       </div>
-      <div id="graph-wrap">
-        <svg id="graph" xmlns="http://www.w3.org/2000/svg"></svg>
-        <p id="graph-empty" class="muted" hidden>Nothing to draw.</p>
+      <div id="graph-wrap" class="canvas-wrap">
+        <svg id="graph" class="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+        <p id="graph-empty" class="muted canvas-empty" hidden>Nothing to draw.</p>
+      </div>
+    </div>
+
+    <div id="tab-timeline" class="tab" role="tabpanel" hidden>
+      <div class="toolbar">
+        <button id="tl-fit" type="button">Fit</button>
+        <span class="small muted">Wheel to zoom the time axis, drag to pan.</span>
+      </div>
+      <div id="timeline-wrap" class="canvas-wrap">
+        <svg id="timeline" class="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+        <p id="timeline-empty" class="muted canvas-empty" hidden>Nothing to draw.</p>
       </div>
     </div>
 
@@ -84,13 +127,14 @@
 
       <h3>Edges</h3>
       <dl class="legend">
-        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-supports" x1="0" y1="5" x2="40" y2="5"/></svg>supports</dt>
+        <dt><svg class="edge-sample" width="48" height="12" aria-hidden="true"><defs><marker id="lg-arrow-supports" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow arrow-supports" d="M0,0 L10,5 L0,10 z"/></marker></defs><path class="edge edge-supports" d="M1,6 L47,6" marker-end="url(#lg-arrow-supports)"/></svg>supports</dt>
         <dd>From a claim to an observation it cites.</dd>
-        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-derives" x1="0" y1="5" x2="40" y2="5"/></svg>derives</dt>
+        <dt><svg class="edge-sample" width="48" height="12" aria-hidden="true"><defs><marker id="lg-arrow-derives" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow arrow-derives" d="M0,0 L10,5 L0,10 z"/></marker></defs><path class="edge edge-derives" d="M1,6 L47,6" marker-end="url(#lg-arrow-derives)"/></svg>derives</dt>
         <dd>From a claim to an earlier claim it builds on.</dd>
-        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-retracts" x1="0" y1="5" x2="40" y2="5"/></svg>retracts</dt>
+        <dt><svg class="edge-sample" width="48" height="12" aria-hidden="true"><defs><marker id="lg-arrow-retracts" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="arrow arrow-retracts" d="M0,0 L10,5 L0,10 z"/></marker></defs><path class="edge edge-retracts" d="M1,6 L47,6" marker-end="url(#lg-arrow-retracts)"/></svg>retracts</dt>
         <dd>From a retraction to the claim it withdraws.</dd>
       </dl>
+      <p>Every edge ends in an arrowhead on the border of its target. Edges leaving or entering the same node are spread along its border, and an edge that skips layers bows sideways so that it does not hide the others. Hovering a node brings out its incoming and outgoing edges and dims the rest; hovering an edge names its type and the end of both ids.</p>
 
       <h3>Status</h3>
       <dl class="legend">
@@ -118,8 +162,40 @@
         <dt>unknown</dt><dd>Not established.</dd>
       </dl>
 
+      <h3>Timeline</h3>
+      <dl class="legend">
+        <dt>lanes</dt>
+        <dd>One lane per family: observations at the bottom, then fact, inference, hypothesis, conclusion and retraction, coloured as in the graph. Each event sits at its created_at, in local time, labelled with the end of its id and the start of the claim text or the drakkar tool name. Events too close to fit side by side are stacked inside their lane.</dd>
+        <dt>arcs</dt>
+        <dd>The same supports, derives and retracts relations as the graph, with the same arrowheads. They always point back in time, bow upwards from the events they join and pass under the labels. Retracted claims are struck through and faded.</dd>
+        <dt>axis</dt>
+        <dd>Ticks follow the span on screen, from fractions of a second to days; the date is added where it changes. Wheel zooms the time axis, drag pans it (and scrolls the lanes when they are taller than the view), Fit shows the whole session.</dd>
+        <dt>cursor</dt>
+        <dd>During a replay, a vertical line marks the time of the current event and later events are greyed out.</dd>
+      </dl>
+
+      <h3>Replay</h3>
+      <dl class="legend">
+        <dt>order</dt>
+        <dd>Observations and claims by created_at; at the same instant observations come first, then the lower id.</dd>
+        <dt>controls</dt>
+        <dd>Play/Pause, step back, step forward, jump to start, jump to end, a speed (0.5× to 8×) and a scrubber over the events. The readout gives the step, its local time and the claim kind or drakkar tool. The Details pane follows the current step.</dd>
+        <dt>graph</dt>
+        <dd>Only the nodes created so far are shown, each at its final place, with the edges whose two ends exist. The new node fades in and its outgoing edges are drawn towards their targets. A claim is struck through only from the step of the retraction that withdraws it.</dd>
+        <dt>timeline</dt>
+        <dd>The cursor moves to the time of each step. Clicking an event moves the replay to it.</dd>
+        <dt>Even</dt>
+        <dd>The same delay for every event, 0.9 s at 1×, divided by the speed.</dd>
+        <dt>Real time</dt>
+        <dd>The real gap between two events, divided by the speed. A wait longer than 2.5 s is cut to 2.5 s, and the toolbar shows "gap skipped" with the time cut.</dd>
+        <dt>keyboard</dt>
+        <dd>Space plays or pauses, Left and Right step, Home and End jump, Escape stops the replay. These keys are left alone while an input or a list has focus, and Space is left to a focused button.</dd>
+        <dt>Stop replay</dt>
+        <dd>Restores the whole graph and timeline. Nodes and edges appear without animation when the system asks for reduced motion.</dd>
+      </dl>
+
       <h3>Live</h3>
-      <p>With Live on, the page asks GET /api/sessions every 2 s while the tab is visible, and reloads the selected session's graph only when its counts change. New claims and observations are highlighted for a few seconds. The page only ever sends GET requests.</p>
+      <p>With Live on, the page asks GET /api/sessions every 2 s while the tab is visible, and reloads the selected session's graph and timeline only when its counts change. New claims and observations are highlighted for a few seconds. Live pauses while a replay runs and resumes when it stops; Refresh is disabled meanwhile. The page only ever sends GET requests.</p>
     </div>
   </section>
 
@@ -128,6 +204,7 @@
     <div id="detail"><p class="muted">Click a node.</p></div>
   </aside>
 </main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

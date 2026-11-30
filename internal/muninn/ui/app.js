@@ -14,6 +14,27 @@
   const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const FONT_LABEL = '13px ' + FONT_FAMILY;
   const FONT_SUB = '11px ' + FONT_FAMILY;
+  const FONT_TL = '12px ' + FONT_FAMILY;
+
+  const KINDS = ['fact', 'inference', 'hypothesis', 'conclusion', 'retraction'];
+  const LANES = ['observation', ...KINDS];
+  const EDGE_TYPES = ['supports', 'derives', 'retracts'];
+  const TABS = ['graph', 'timeline', 'triples', 'legend'];
+  const PORT_INSET = 14;
+
+  // Timeline geometry in screen pixels: the time axis zooms, the text does not.
+  const TL = { left: 132, right: 16, top: 56, axisH: 40, rowH: 22, lanePad: 6, r: 6, labelMax: 220 };
+  const DAY_MS = 86400000;
+  const TICK_STEPS = [100, 250, 500, 1e3, 2e3, 5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5,
+    108e5, 216e5, 432e5, DAY_MS, 2 * DAY_MS, 7 * DAY_MS, 14 * DAY_MS, 28 * DAY_MS];
+  const TICK_MIN_PX = 96;
+  const TL_MIN_RANGE_MS = 100;
+
+  const SPEEDS = ['0.5', '1', '2', '4', '8'];
+  const PACINGS = ['even', 'real'];
+  const REPLAY_EVEN_MS = 900;
+  const REPLAY_GAP_CAP_MS = 2500;
+  const REPLAY_MIN_MS = 60;
 
   const POLL_MS = 2000;
   const POLL_MAX_MS = 30000;
@@ -38,9 +59,18 @@
     bounds: null,
     view: null,
     live: true,
+    events: [],
+    eventById: new Map(),
+    retractedBy: new Map(),
+    graphEls: { nodes: new Map(), edges: [] },
+    tl: null,
+    replay: null,
+    replaySpeed: '1',
+    replayPacing: 'even',
   };
 
   const $ = (id) => document.getElementById(id);
+  const r1 = (n) => Math.round(n * 10) / 10;
 
   // ---- storage: a convenience, never required ----
 
@@ -215,6 +245,76 @@
     return lines.length ? lines : [''];
   }
 
+  function svgText(x, y, text, cls, anchor) {
+    const t = svgEl('text', { x, y, class: cls, 'text-anchor': anchor || 'start' });
+    t.textContent = text;
+    return t;
+  }
+
+  function arrowDefs(prefix) {
+    const defs = svgEl('defs');
+    for (const t of EDGE_TYPES) {
+      const m = svgEl('marker', { id: `${prefix}-arrow-${t}`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+      m.append(svgEl('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow arrow-' + t }));
+      defs.append(m);
+    }
+    return defs;
+  }
+
+  // A visible path plus a wide transparent one that takes the hover.
+  function edgeEl(e, d, prefix) {
+    const g = svgEl('g', { class: 'edge-g', 'data-from': e.from, 'data-to': e.to, 'data-type': e.type });
+    g.append(svgEl('path', { d, class: 'edge-hit' }),
+      svgEl('path', { d, class: 'edge edge-' + e.type, 'marker-end': `url(#${prefix}-arrow-${e.type})` }));
+    return g;
+  }
+
+  // ---- time ----
+
+  // Muninn stamps carry nanoseconds; Date.parse is only specified down to milliseconds.
+  function parseTime(iso) {
+    return Date.parse(String(iso || '').replace(/(\.\d{3})\d+/, '$1'));
+  }
+
+  function shortIdText(id) {
+    return String(id || '').slice(-8);
+  }
+
+  function fmtDuration(ms) {
+    if (ms < 10000) return (ms / 1000).toFixed(1) + ' s';
+    const s = Math.round(ms / 1000);
+    if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    if (s < 86400) return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min';
+    return Math.floor(s / 86400) + ' d ' + Math.floor((s % 86400) / 3600) + ' h';
+  }
+
+  function eventClock(t) {
+    const evs = state.events;
+    const d = new Date(t);
+    const oneDay = evs.length && new Date(evs[0].t).toDateString() === new Date(evs[evs.length - 1].t).toDateString();
+    return oneDay ? clock(d) : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'medium' });
+  }
+
+  // ---- tooltip ----
+
+  const tipEl = $('tip');
+
+  function placeTip(ev) {
+    const x = Math.max(4, Math.min(ev.clientX + 14, window.innerWidth - tipEl.offsetWidth - 8));
+    tipEl.style.left = x + 'px';
+    tipEl.style.top = (ev.clientY + 16) + 'px';
+  }
+
+  function showTip(ev, text) {
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    placeTip(ev);
+  }
+
+  function hideTip() {
+    tipEl.hidden = true;
+  }
+
   // ---- sessions ----
 
   function sessionsSignature(list) {
@@ -275,10 +375,12 @@
   }
 
   function selectSession(id) {
+    stopReplay();
     return serial(async () => {
       state.sessionId = id;
       state.selected = null;
       state.view = null;
+      state.tl = null;
       state.known = { sessionId: null, ids: new Set() };
       renderSessions();
       renderSessionHead();
@@ -297,9 +399,7 @@
 
     const scroll = { triples: $('triples-scroll').scrollTop, detail: $('detail-pane').scrollTop };
 
-    state.graph = g;
-    state.claims = new Map(g.claims.map((c) => [c.id, c]));
-    state.observations = new Map(g.observations.map((o) => [o.id, o]));
+    indexGraph(g);
 
     const ids = new Set([...g.observations.map((o) => o.id), ...g.claims.map((c) => c.id), ...g.triples.map((t) => t.id)]);
     state.fresh = new Set();
@@ -308,7 +408,9 @@
 
     renderSessionHead();
     renderGraph(g);
+    renderTimeline();
     renderTriples();
+    renderReplayBar();
     state.fresh = new Set();
 
     const sel = state.selected;
@@ -328,6 +430,73 @@
       $('triples-scroll').scrollTop = scroll.triples;
       $('detail-pane').scrollTop = scroll.detail;
     }
+  }
+
+  // ---- session data ----
+
+  function indexGraph(g) {
+    state.graph = g;
+    state.claims = new Map(g.claims.map((c) => [c.id, c]));
+    state.observations = new Map(g.observations.map((o) => [o.id, o]));
+    state.events = buildEvents(g);
+    state.eventById = new Map(state.events.map((e) => [e.id, e]));
+    state.retractedBy = new Map();
+    for (const c of g.claims) if (c.retracted_by) state.retractedBy.set(c.id, c.retracted_by);
+    for (const e of g.edges) if (e.type === 'retracts' && !state.retractedBy.has(e.to)) state.retractedBy.set(e.to, e.from);
+  }
+
+  function cmpStr(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  // Observations and claims by created_at; at the same instant observations
+  // first, then by id. The raw stamp breaks ties below the millisecond.
+  function buildEvents(g) {
+    const evs = [];
+    for (const o of g.observations) evs.push({ type: 'observation', id: o.id, iso: o.created_at || '', data: o, lane: 0 });
+    for (const c of g.claims) evs.push({ type: 'claim', id: c.id, iso: c.created_at || '', data: c, lane: 1 + Math.max(0, KINDS.indexOf(c.kind)) });
+    let first = Infinity;
+    for (const e of evs) {
+      e.t = parseTime(e.iso);
+      if (Number.isFinite(e.t)) first = Math.min(first, e.t);
+    }
+    for (const e of evs) if (!Number.isFinite(e.t)) e.t = Number.isFinite(first) ? first : 0;
+    evs.sort((a, b) => (a.t - b.t) || cmpStr(a.iso, b.iso)
+      || (a.type === b.type ? 0 : a.type === 'observation' ? -1 : 1) || cmpStr(a.id, b.id));
+    evs.forEach((e, i) => {
+      e.index = i;
+      e.sid = shortIdText(e.id);
+      const idW = textWidth(e.sid + ' ', FONT_TL);
+      e.text = wrapLines(e.type === 'observation' ? e.data.tool : e.data.text, FONT_TL, Math.max(32, TL.labelMax - idW), 1)[0];
+      e.labelW = idW + textWidth(e.text, FONT_TL);
+    });
+    return evs;
+  }
+
+  // Not yet created at the current replay step.
+  function isFuture(id) {
+    const r = state.replay;
+    if (!r) return false;
+    const e = state.eventById.get(id);
+    return !!e && e.index > r.k;
+  }
+
+  // In a replay, a claim is retracted from the step of its retraction on.
+  function isRetracted(id) {
+    const c = state.claims.get(id);
+    if (!c) return false;
+    const by = state.retractedBy.get(id);
+    if (!state.replay || !by || !state.eventById.has(by)) return c.status === 'retracted';
+    return !isFuture(by);
+  }
+
+  function willBeRetracted(id) {
+    const c = state.claims.get(id);
+    return !!c && (c.status === 'retracted' || state.retractedBy.has(id));
+  }
+
+  function laneClass(lane) {
+    return lane === 0 ? 'node-observation' : 'kind-' + KINDS[lane - 1];
   }
 
   // ---- graph ----
@@ -366,6 +535,8 @@
     const svg = $('graph');
     svg.replaceChildren();
     state.bounds = null;
+    state.graphEls = { nodes: new Map(), edges: [] };
+    hideTip();
     const empty = g.observations.length === 0 && g.claims.length === 0;
     $('graph-empty').hidden = !empty;
     if (empty) return;
@@ -395,79 +566,132 @@
     const height = MARGIN * 2 + rows.length * NODE_H + (rows.length - 1) * GAP_Y;
     state.bounds = { w: width, h: height };
 
-    const defs = svgEl('defs');
-    for (const t of ['supports', 'derives', 'retracts']) {
-      const m = svgEl('marker', { id: 'arrow-' + t, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
-      m.append(svgEl('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow arrow-' + t }));
-      defs.append(m);
-    }
-
     const box = new Map();
     rows.forEach((row, k) => {
       const rowW = row.length * NODE_W + (row.length - 1) * GAP_X;
       const x0 = (width - rowW) / 2;
       const y = height - MARGIN - NODE_H - k * (NODE_H + GAP_Y);
-      row.forEach((n, i) => box.set(n.id, { x: x0 + i * (NODE_W + GAP_X), y, n }));
+      row.forEach((n, i) => box.set(n.id, { x: x0 + i * (NODE_W + GAP_X), y, k, n }));
     });
 
     const edgeLayer = svgEl('g', { class: 'edges' });
-    for (const e of g.edges) {
-      const a = box.get(e.from);
-      const b = box.get(e.to);
-      if (!a || !b) continue;
-      const ax = a.x + NODE_W / 2;
-      const bx = b.x + NODE_W / 2;
-      let ay, by;
-      if (a.y < b.y) { ay = a.y + NODE_H; by = b.y; } else if (a.y > b.y) { ay = a.y; by = b.y + NODE_H; } else { ay = a.y + NODE_H; by = b.y + NODE_H; }
-      const bend = a.y === b.y ? 40 : (by - ay) / 2;
-      const d = a.y === b.y
-        ? `M${ax},${ay} C${ax},${ay + bend} ${bx},${by + bend} ${bx},${by}`
-        : `M${ax},${ay} C${ax},${ay + bend} ${bx},${by - bend} ${bx},${by}`;
-      const p = svgEl('path', { d, class: 'edge edge-' + e.type, 'marker-end': `url(#arrow-${e.type})` });
-      const t = svgEl('title');
-      t.textContent = e.type;
-      p.append(t);
-      edgeLayer.append(p);
+    for (const d of graphEdges(g, box)) {
+      const el = edgeEl(d.e, d.path, 'g');
+      state.graphEls.edges.push({ el, from: d.e.from, to: d.e.to });
+      edgeLayer.append(el);
     }
 
     const nodeLayer = svgEl('g', { class: 'nodes' });
-    for (const { x, y, n } of box.values()) nodeLayer.append(graphNode(n, x, y));
+    for (const { x, y, n } of box.values()) {
+      const el = graphNode(n, x, y);
+      state.graphEls.nodes.set(n.id, el);
+      nodeLayer.append(el);
+    }
 
     const vp = svgEl('g', { id: 'viewport' });
     vp.append(edgeLayer, nodeLayer);
-    svg.append(defs, vp);
+    svg.append(arrowDefs('g'), vp);
+    paintGraphState();
+    refocus(svg);
     if (state.view) applyView();
     else fitView();
   }
 
+  // The ends of the edges leaving or entering one node are spread along its
+  // border, ordered by where the other end lies, so arrowheads never sit on
+  // one another; an edge that skips layers bows sideways off the others.
+  function graphEdges(g, box) {
+    const list = [];
+    const outs = new Map();
+    const ins = new Map();
+    const push = (m, k, v) => {
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(v);
+    };
+    for (const e of g.edges) {
+      const a = box.get(e.from);
+      const b = box.get(e.to);
+      if (!a || !b) continue;
+      const d = { e, a, b };
+      list.push(d);
+      push(outs, e.from, d);
+      push(ins, e.to, d);
+    }
+    const spread = (ds, key, own, other) => {
+      ds.sort((p, q) => other(p).x - other(q).x);
+      ds.forEach((d, i) => { d[key] = own(d).x + PORT_INSET + (NODE_W - 2 * PORT_INSET) * (i + 1) / (ds.length + 1); });
+    };
+    for (const ds of outs.values()) spread(ds, 'sx', (d) => d.a, (d) => d.b);
+    for (const ds of ins.values()) spread(ds, 'tx', (d) => d.b, (d) => d.a);
+
+    for (const d of list) {
+      const { a, b, sx, tx } = d;
+      if (a.y === b.y) {
+        const y = a.y + NODE_H;
+        d.path = `M${r1(sx)},${y} C${r1(sx)},${y + 48} ${r1(tx)},${y + 48} ${r1(tx)},${y}`;
+        continue;
+      }
+      const down = a.y < b.y;
+      const ay = down ? a.y + NODE_H : a.y;
+      const by = down ? b.y : b.y + NODE_H;
+      const dy = by - ay;
+      const skip = Math.abs(a.k - b.k) - 1;
+      const bow = skip > 0 ? (tx >= sx ? 1 : -1) * Math.min(96, 28 * skip) : 0;
+      d.path = `M${r1(sx)},${ay} C${r1(sx + bow)},${r1(ay + dy * 0.45)} ${r1(tx + bow)},${r1(by - dy * 0.45)} ${r1(tx)},${by}`;
+    }
+    return list;
+  }
+
+  // Replay visibility and retraction state, without moving anything.
+  function paintGraphState() {
+    $('graph').classList.toggle('replaying', !!state.replay);
+    for (const [id, n] of state.graphEls.nodes) {
+      n.classList.toggle('future', isFuture(id));
+      n.classList.toggle('retracted', isRetracted(id));
+    }
+    for (const e of state.graphEls.edges) e.el.classList.toggle('future', isFuture(e.from) || isFuture(e.to));
+  }
+
   function graphNode(n, x, y) {
-    const retracted = n.type === 'claim' && n.data.status === 'retracted';
+    // Strike and note are drawn for any claim retracted by the end of the
+    // session; the retracted class decides whether they show yet.
+    const strikable = n.type === 'claim' && willBeRetracted(n.id);
     const cls = ['node', n.type === 'observation' ? 'node-observation' : 'kind-' + n.data.kind];
-    if (retracted) cls.push('retracted');
     if (state.fresh.has(n.id)) cls.push('fresh');
     if (state.selected && state.selected.id === n.id) cls.push('selected');
     const gEl = svgEl('g', { class: cls.join(' '), transform: `translate(${x},${y})`, tabindex: 0, 'data-id': n.id });
-    gEl.append(svgEl('rect', { width: NODE_W, height: NODE_H, rx: 6, ry: 6 }));
+    // Scaled when the node appears in a replay; the outer group keeps the position.
+    const body = svgEl('g', { class: 'node-body' });
+    gEl.append(body);
+    body.append(svgEl('rect', { width: NODE_W, height: NODE_H, rx: 6, ry: 6 }));
 
     const inner = NODE_W - 2 * NODE_PAD;
     const label = n.type === 'observation' ? n.data.tool : n.data.text;
-    const sub = n.type === 'observation'
-      ? (n.data.complete ? 'complete' : 'partial') + ' · exit ' + n.data.exit_code
-      : n.data.kind + (n.data.confidence ? ' · ' + n.data.confidence : '') + (retracted ? ' · retracted' : '');
 
     wrapLines(label, FONT_LABEL, inner, 2).forEach((line, i) => {
       const ty = 20 + i * 17;
       const t = svgEl('text', { x: NODE_PAD, y: ty, class: 'label' });
       t.textContent = line;
-      gEl.append(t);
-      if (retracted) {
+      body.append(t);
+      if (strikable) {
         const w = Math.min(inner, textWidth(line, FONT_LABEL));
-        gEl.append(svgEl('line', { x1: NODE_PAD, y1: ty - 4, x2: NODE_PAD + w, y2: ty - 4, class: 'strike' }));
+        body.append(svgEl('line', { x1: NODE_PAD, y1: ty - 4, x2: NODE_PAD + w, y2: ty - 4, class: 'strike' }));
       }
     });
     const s = svgEl('text', { x: NODE_PAD, y: NODE_H - 9, class: 'sublabel' });
-    s.textContent = wrapLines(sub, FONT_SUB, inner, 1)[0];
-    gEl.append(s);
+    if (n.type === 'observation') {
+      s.textContent = wrapLines((n.data.complete ? 'complete' : 'partial') + ' · exit ' + n.data.exit_code, FONT_SUB, inner, 1)[0];
+    } else {
+      const base = n.data.kind + (n.data.confidence ? ' · ' + n.data.confidence : '');
+      const note = strikable ? ' · retracted' : '';
+      s.textContent = wrapLines(base, FONT_SUB, inner - textWidth(note, FONT_SUB), 1)[0];
+      if (note) {
+        const ts = svgEl('tspan', { class: 'retracted-note' });
+        ts.textContent = note;
+        s.append(ts);
+      }
+    }
+    body.append(s);
 
     const tip = svgEl('title');
     tip.textContent = n.type === 'observation' ? n.data.tool + ' ' + n.id : n.data.text;
@@ -503,30 +727,23 @@
     applyView();
   }
 
-  function setupPanZoom() {
-    const svg = $('graph');
+  // h.active() says whether there is something to move, h.start() snapshots
+  // the view when a drag starts, h.move() and h.wheel() change it.
+  function setupPanZoom(svg, h) {
     let drag = null;
     let swallowClick = false;
 
     svg.addEventListener('wheel', (ev) => {
-      if (!state.view) return;
+      if (!h.active()) return;
       ev.preventDefault();
       const r = svg.getBoundingClientRect();
-      const px = ev.clientX - r.left;
-      const py = ev.clientY - r.top;
-      const v = state.view;
-      const step = ev.deltaMode === 1 ? 0.05 : 0.0015;
-      const k = Math.min(4, Math.max(0.05, v.k * Math.exp(-ev.deltaY * step)));
-      v.x = px - (px - v.x) * (k / v.k);
-      v.y = py - (py - v.y) * (k / v.k);
-      v.k = k;
-      applyView();
+      h.wheel(ev.clientX - r.left, ev.clientY - r.top, ev, ev.deltaMode === 1 ? 0.05 : 0.0015);
     }, { passive: false });
 
     svg.addEventListener('pointerdown', (ev) => {
       swallowClick = false;
-      if (ev.button !== 0 || !state.view) return;
-      drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, x: state.view.x, y: state.view.y, moved: false };
+      if (ev.button !== 0 || !h.active()) return;
+      drag = { id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, from: h.start(), moved: false };
     });
 
     svg.addEventListener('pointermove', (ev) => {
@@ -539,10 +756,9 @@
         drag.moved = true;
         svg.setPointerCapture(ev.pointerId);
         svg.classList.add('panning');
+        hideTip();
       }
-      state.view.x = drag.x + dx;
-      state.view.y = drag.y + dy;
-      applyView();
+      h.move(drag.from, dx, dy);
     });
 
     const end = (ev) => {
@@ -561,20 +777,572 @@
         ev.stopPropagation();
       }
     }, true);
+  }
 
+  function setupGraphPanZoom() {
+    setupPanZoom($('graph'), {
+      active: () => !!state.view,
+      start: () => ({ x: state.view.x, y: state.view.y }),
+      move: (from, dx, dy) => {
+        state.view.x = from.x + dx;
+        state.view.y = from.y + dy;
+        applyView();
+      },
+      wheel: (px, py, ev, step) => {
+        const v = state.view;
+        const k = Math.min(4, Math.max(0.05, v.k * Math.exp(-ev.deltaY * step)));
+        v.x = px - (px - v.x) * (k / v.k);
+        v.y = py - (py - v.y) * (k / v.k);
+        v.k = k;
+        applyView();
+      },
+    });
     $('fit').addEventListener('click', fitView);
+  }
+
+  // The time axis zooms and pans; dragging up or down scrolls the lanes.
+  function setupTimelinePanZoom() {
+    setupPanZoom($('timeline'), {
+      active: () => !!state.tl,
+      start: () => ({ t0: state.tl.t0, t1: state.tl.t1, dy: state.tl.dy }),
+      move: (from, dx, dy) => {
+        const ms = (from.t1 - from.t0) / tlPlotWidth();
+        Object.assign(state.tl, { t0: from.t0 - dx * ms, t1: from.t1 - dx * ms, dy: from.dy + dy, fitted: false });
+        requestTimeline();
+      },
+      wheel: (px, py, ev, step) => {
+        const tl = state.tl;
+        const plotW = tlPlotWidth();
+        const ms = (tl.t1 - tl.t0) / plotW;
+        if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+          const shift = ev.deltaX * (ev.deltaMode === 1 ? 16 : 1) * ms;
+          tl.t0 += shift;
+          tl.t1 += shift;
+        } else {
+          const evs = state.events;
+          const span = Math.max(1000, evs[evs.length - 1].t - evs[0].t);
+          const next = Math.min(span * 4 / plotW, Math.max(TL_MIN_RANGE_MS / plotW, ms * Math.exp(ev.deltaY * step)));
+          const at = tl.t0 + (px - TL.left) * ms;
+          tl.t0 = at - (px - TL.left) * next;
+          tl.t1 = tl.t0 + plotW * next;
+        }
+        tl.fitted = false;
+        requestTimeline();
+      },
+    });
+    $('tl-fit').addEventListener('click', () => {
+      state.tl = null;
+      renderTimeline();
+    });
+  }
+
+  // ---- hover: a node's edges stand out, an edge names its ends ----
+
+  function focusLinks(svg, id) {
+    svg.dataset.hover = id;
+    svg.classList.add('linking');
+    const near = new Set([id]);
+    for (const e of svg.querySelectorAll('.edge-g')) {
+      const on = e.dataset.from === id || e.dataset.to === id;
+      e.classList.toggle('linked', on);
+      if (on) {
+        near.add(e.dataset.from);
+        near.add(e.dataset.to);
+      }
+    }
+    for (const n of svg.querySelectorAll('[data-id]')) n.classList.toggle('linked', near.has(n.getAttribute('data-id')));
+  }
+
+  function clearLinks(svg) {
+    delete svg.dataset.hover;
+    svg.classList.remove('linking');
+  }
+
+  // After a redraw under a still pointer.
+  function refocus(svg) {
+    const id = svg.dataset.hover;
+    if (!id) return;
+    const there = Array.from(svg.querySelectorAll('[data-id]')).some((n) => n.getAttribute('data-id') === id);
+    if (there) focusLinks(svg, id);
+    else clearLinks(svg);
+  }
+
+  function setupHover(svg) {
+    svg.addEventListener('pointerover', (ev) => {
+      if (svg.classList.contains('panning')) return;
+      const t = ev.target instanceof Element ? ev.target : null;
+      const edge = t && t.closest('.edge-g');
+      const node = t && !edge && t.closest('[data-id]');
+      if (edge) showTip(ev, `${edge.dataset.type}: ${shortIdText(edge.dataset.from)} → ${shortIdText(edge.dataset.to)}`);
+      else hideTip();
+      if (node) focusLinks(svg, node.getAttribute('data-id'));
+      else if (!edge) clearLinks(svg);
+    });
+    svg.addEventListener('pointermove', (ev) => { if (!tipEl.hidden) placeTip(ev); });
+    svg.addEventListener('pointerleave', () => {
+      hideTip();
+      clearLinks(svg);
+    });
+  }
+
+  // ---- timeline ----
+
+  function tlPlotWidth() {
+    return Math.max(40, $('timeline-wrap').clientWidth - TL.left - TL.right);
+  }
+
+  // The whole session, with room on the right for the last label.
+  function tlFit(plotW) {
+    const evs = state.events;
+    const first = evs[0].t;
+    const last = evs[evs.length - 1].t;
+    const extra = Math.max(0, 1000 - (last - first));
+    const a = first - extra / 2;
+    const b = last + extra / 2;
+    const xa = 16;
+    const xb = Math.max(xa + 40, plotW - Math.min(TL.labelMax, plotW * 0.4));
+    const ms = (b - a) / (xb - xa);
+    const t0 = a - xa * ms;
+    return { t0, t1: t0 + plotW * ms, dy: 0, fitted: true };
+  }
+
+  // Ticks on round local times, at least TICK_MIN_PX apart.
+  function timeTicks(t0, t1, msPerPx) {
+    const step = TICK_STEPS.find((s) => s / msPerPx >= TICK_MIN_PX) || TICK_STEPS[TICK_STEPS.length - 1];
+    const ticks = [];
+    const d = new Date(t0);
+    d.setHours(0, 0, 0, 0);
+    if (step >= DAY_MS) {
+      if (d.getTime() < t0) d.setDate(d.getDate() + 1);
+      for (let i = 0; i < 400 && d.getTime() <= t1; i++) {
+        ticks.push(d.getTime());
+        d.setDate(d.getDate() + step / DAY_MS);
+      }
+    } else {
+      const base = d.getTime();
+      let t = base + Math.ceil((t0 - base) / step) * step;
+      for (let i = 0; i < 400 && t <= t1; i++, t += step) ticks.push(t);
+    }
+    return { step, ticks };
+  }
+
+  function tickLabel(t, step) {
+    const d = new Date(t);
+    if (step >= DAY_MS) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const opts = { hour: '2-digit', minute: '2-digit', hour12: false };
+    if (step < 60000) opts.second = '2-digit';
+    let s = d.toLocaleTimeString([], opts);
+    if (step < 1000) s += '.' + String(d.getMilliseconds()).padStart(3, '0');
+    return s;
+  }
+
+  // From the source up and over, into the target from above; both ends stop
+  // on the marker circles so the arrowhead shows.
+  function arcPath(s, t) {
+    const dx = t.x - s.x;
+    const lift = Math.min(90, 16 + Math.abs(dx) * 0.2 + Math.abs(t.y - s.y) * 0.1);
+    const c = { x: Math.abs(dx) < 2 ? s.x - 40 : (s.x + t.x) / 2, y: Math.min(s.y, t.y) - lift };
+    const toward = (p, dist) => {
+      const vx = c.x - p.x;
+      const vy = c.y - p.y;
+      const len = Math.hypot(vx, vy) || 1;
+      return { x: p.x + vx / len * dist, y: p.y + vy / len * dist };
+    };
+    const a = toward(s, TL.r + 1);
+    const b = toward(t, TL.r + 1.5);
+    return `M${r1(a.x)},${r1(a.y)} Q${r1(c.x)},${r1(c.y)} ${r1(b.x)},${r1(b.y)}`;
+  }
+
+  let tlFrame = 0;
+  function requestTimeline() {
+    if (!tlFrame) tlFrame = requestAnimationFrame(() => { tlFrame = 0; renderTimeline(); });
+  }
+
+  // Drawn in screen coordinates and redrawn on every zoom or pan: labels keep
+  // their size and the stacking follows the zoom.
+  function renderTimeline() {
+    const svg = $('timeline');
+    const wrap = $('timeline-wrap');
+    const evs = state.events;
+    svg.replaceChildren();
+    hideTip();
+    $('timeline-empty').hidden = evs.length > 0;
+    if (!evs.length) {
+      state.tl = null;
+      return;
+    }
+    const W = wrap.clientWidth;
+    const H = wrap.clientHeight;
+    if (!W || !H) return;
+    const plotW = Math.max(40, W - TL.left - TL.right);
+    if (!state.tl || state.tl.fitted) state.tl = tlFit(plotW);
+    const tl = state.tl;
+    const ms = Math.max(1e-6, (tl.t1 - tl.t0) / plotW);
+    const X = (t) => TL.left + (t - tl.t0) / ms;
+
+    // An event goes in the first sub-row of its lane where its marker and label fit.
+    const rowEnds = LANES.map(() => []);
+    const counts = LANES.map(() => 0);
+    const pos = new Map();
+    for (const e of evs) {
+      const x = X(e.t);
+      const ends = rowEnds[e.lane];
+      let row = ends.findIndex((end) => end <= x - TL.r - 4);
+      if (row < 0) {
+        row = ends.length;
+        ends.push(0);
+      }
+      ends[row] = x + TL.r + 6 + e.labelW;
+      counts[e.lane]++;
+      pos.set(e.id, { e, x, row, y: 0 });
+    }
+    const laneH = rowEnds.map((ends) => Math.max(1, ends.length) * TL.rowH + 2 * TL.lanePad);
+    const viewH = Math.max(TL.rowH, H - TL.axisH);
+    const contentH = TL.top + laneH.reduce((s, h) => s + h, 0);
+    // dy 0 keeps the bottom lane on the axis; more scrolls the upper lanes into view.
+    tl.dy = Math.min(Math.max(0, contentH - viewH), Math.max(0, tl.dy));
+    const laneTop = [];
+    let y = viewH - contentH + tl.dy + TL.top;
+    for (let l = LANES.length - 1; l >= 0; l--) {
+      laneTop[l] = y;
+      y += laneH[l];
+    }
+    for (const p of pos.values()) p.y = laneTop[p.e.lane] + TL.lanePad + p.row * TL.rowH + TL.rowH / 2;
+
+    const defs = arrowDefs('t');
+    const clip = (id, x, w) => {
+      const c = svgEl('clipPath', { id });
+      c.append(svgEl('rect', { x, y: 0, width: w, height: viewH }));
+      defs.append(c);
+    };
+    clip('tl-clip-plot', TL.left, Math.max(0, W - TL.left));
+    clip('tl-clip-lanes', 0, W);
+
+    const bands = svgEl('g', { 'clip-path': 'url(#tl-clip-lanes)' });
+    LANES.forEach((_, l) => {
+      bands.append(svgEl('rect', { x: 0, y: r1(laneTop[l]), width: W, height: laneH[l], class: 'tl-band' + (l % 2 ? ' alt' : '') }));
+      bands.append(svgEl('line', { x1: 0, y1: r1(laneTop[l] + laneH[l]), x2: W, y2: r1(laneTop[l] + laneH[l]), class: 'tl-sep' }));
+    });
+
+    const grid = svgEl('g', { 'clip-path': 'url(#tl-clip-plot)' });
+    const axis = svgEl('g');
+    axis.append(svgEl('rect', { x: 0, y: viewH, width: W, height: TL.axisH, class: 'tl-axis-bg' }),
+      svgEl('line', { x1: 0, y1: viewH, x2: W, y2: viewH, class: 'tl-axis-line' }));
+    const { step, ticks } = timeTicks(tl.t0, tl.t1, ms);
+    let lastDay = '';
+    for (const t of ticks) {
+      const x = r1(X(t));
+      if (x < TL.left || x > W) continue;
+      grid.append(svgEl('line', { x1: x, y1: 0, x2: x, y2: viewH, class: 'tl-grid' }));
+      axis.append(svgEl('line', { x1: x, y1: viewH, x2: x, y2: viewH + 5, class: 'tl-tick' }),
+        svgText(x, viewH + 17, tickLabel(t, step), 'tl-tick-label', 'middle'));
+      const day = new Date(t).toDateString();
+      if (step < DAY_MS && day !== lastDay) {
+        axis.append(svgText(x, viewH + 31, new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' }), 'tl-tick-date', 'middle'));
+      }
+      lastDay = day;
+    }
+
+    const arcs = svgEl('g', { class: 'tl-arcs', 'clip-path': 'url(#tl-clip-plot)' });
+    for (const ed of state.graph ? state.graph.edges : []) {
+      const s = pos.get(ed.from);
+      const t = pos.get(ed.to);
+      if (!s || !t) continue;
+      if ((s.x < TL.left && t.x < TL.left) || (s.x > W && t.x > W)) continue;
+      const g = edgeEl(ed, arcPath(s, t), 't');
+      if (isFuture(ed.from) || isFuture(ed.to)) g.classList.add('future');
+      arcs.append(g);
+    }
+
+    const events = svgEl('g', { 'clip-path': 'url(#tl-clip-plot)' });
+    for (const p of pos.values()) {
+      if (p.x < TL.left - TL.r - p.e.labelW - 8 || p.x > W + TL.r) continue;
+      events.append(timelineEvent(p));
+    }
+
+    const cursor = svgEl('g');
+    if (state.replay) {
+      const cx = r1(X(evs[state.replay.k].t));
+      if (cx >= TL.left && cx <= W) cursor.append(svgEl('line', { x1: cx, y1: 0, x2: cx, y2: H, class: 'tl-cursor' }));
+    }
+
+    const gutter = svgEl('g', { 'clip-path': 'url(#tl-clip-lanes)' });
+    gutter.append(svgEl('rect', { x: 0, y: 0, width: TL.left, height: viewH, class: 'tl-gutter-bg' }),
+      svgEl('line', { x1: TL.left, y1: 0, x2: TL.left, y2: viewH, class: 'tl-sep' }));
+    LANES.forEach((name, l) => {
+      const mid = r1(laneTop[l] + laneH[l] / 2);
+      gutter.append(svgEl('circle', { cx: 14, cy: mid, r: 5, class: 'tl-swatch ' + laneClass(l) }));
+      const label = svgText(26, mid + 4, name, 'tl-lane-label');
+      const n = svgEl('tspan', { class: 'tl-lane-count' });
+      n.textContent = ' ' + counts[l];
+      label.append(n);
+      gutter.append(label);
+    });
+
+    svg.append(defs, bands, grid, arcs, events, gutter, axis, cursor);
+    refocus(svg);
+  }
+
+  function timelineEvent(p) {
+    const e = p.e;
+    const cls = ['tl-event', laneClass(e.lane)];
+    if (isRetracted(e.id)) cls.push('retracted');
+    if (isFuture(e.id)) cls.push('future');
+    if (state.fresh.has(e.id)) cls.push('fresh');
+    if (state.selected && state.selected.id === e.id) cls.push('selected');
+    const g = svgEl('g', { class: cls.join(' '), transform: `translate(${r1(p.x)},${r1(p.y)})`, tabindex: 0, 'data-id': e.id });
+    g.append(svgEl('circle', { r: TL.r }));
+    const label = svgEl('text', { x: TL.r + 5, y: 4, class: 'tl-label' });
+    const sid = svgEl('tspan', { class: 'tl-id' });
+    sid.textContent = e.sid + ' ';
+    label.append(sid, e.text);
+    g.append(label);
+    if (e.type === 'claim' && willBeRetracted(e.id)) {
+      g.append(svgEl('line', { x1: TL.r + 5, y1: 0, x2: r1(TL.r + 5 + e.labelW), y2: 0, class: 'strike' }));
+    }
+    const tip = svgEl('title');
+    tip.textContent = eventClock(e.t) + ' · ' + (e.type === 'observation' ? e.data.tool + ' ' + e.id : e.data.kind + ': ' + e.data.text);
+    g.append(tip);
+
+    const go = () => {
+      if (state.replay) {
+        pause();
+        seek(e.index, false);
+      } else {
+        select(e.type, e.id);
+      }
+    };
+    g.addEventListener('click', go);
+    g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
+    return g;
+  }
+
+  // ---- replay ----
+
+  function noMotion() {
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function startReplay() {
+    if (state.replay || !state.events.length) return;
+    // Queued behind any poll in flight, so the graph cannot change under the replay.
+    serial(() => {
+      if (state.replay || !state.events.length) return;
+      state.replay = { k: 0, playing: false, timer: null, note: '' };
+      $('refresh').disabled = true;
+      markUpdated();
+      seek(0, true);
+    });
+  }
+
+  function stopReplay() {
+    const r = state.replay;
+    if (!r) return;
+    clearTimeout(r.timer);
+    state.replay = null;
+    $('refresh').disabled = false;
+    paintGraphState();
+    renderTimeline();
+    renderReplayBar();
+    if (state.live) {
+      delay = POLL_MS;
+      tick();
+    }
+  }
+
+  function seek(k, animate) {
+    const r = state.replay;
+    if (!r) return;
+    r.k = Math.max(0, Math.min(state.events.length - 1, k));
+    const ev = state.events[r.k];
+    followCursor(ev.t);
+    select(ev.type, ev.id, true);
+    paintGraphState();
+    renderTimeline();
+    renderReplayBar();
+    if (animate) animateStep(ev.id);
+  }
+
+  // Keeps the timeline cursor in view when the axis is zoomed in.
+  function followCursor(t) {
+    const tl = state.tl;
+    if (!tl || tl.fitted) return;
+    const span = tl.t1 - tl.t0;
+    if (t >= tl.t0 + span * 0.05 && t <= tl.t0 + span * 0.85) return;
+    tl.t0 = t - span * 0.35;
+    tl.t1 = tl.t0 + span;
+  }
+
+  function stepDelay(k) {
+    const speed = Number(state.replaySpeed) || 1;
+    if (state.replayPacing !== 'real') return { ms: REPLAY_EVEN_MS / speed, skipped: 0 };
+    const gap = Math.max(0, state.events[k + 1].t - state.events[k].t);
+    const ms = gap / speed;
+    if (ms > REPLAY_GAP_CAP_MS) return { ms: REPLAY_GAP_CAP_MS, skipped: gap - REPLAY_GAP_CAP_MS * speed };
+    return { ms: Math.max(REPLAY_MIN_MS, ms), skipped: 0 };
+  }
+
+  function scheduleNext() {
+    const r = state.replay;
+    if (!r) return;
+    clearTimeout(r.timer);
+    r.timer = null;
+    if (!r.playing) return;
+    if (r.k >= state.events.length - 1) {
+      pause();
+      return;
+    }
+    const wait = stepDelay(r.k);
+    r.note = wait.skipped > 0 ? 'gap skipped: ' + fmtDuration(wait.skipped) : '';
+    renderReplayBar();
+    r.timer = setTimeout(() => {
+      if (state.replay !== r || !r.playing) return;
+      seek(r.k + 1, true);
+      scheduleNext();
+    }, wait.ms);
+  }
+
+  function play() {
+    const r = state.replay;
+    if (!r) return;
+    if (r.k >= state.events.length - 1) seek(0, true);
+    r.playing = true;
+    scheduleNext();
+  }
+
+  function pause() {
+    const r = state.replay;
+    if (!r) return;
+    r.playing = false;
+    clearTimeout(r.timer);
+    r.timer = null;
+    r.note = '';
+    renderReplayBar();
+  }
+
+  function togglePlay() {
+    if (!state.replay) return;
+    if (state.replay.playing) pause();
+    else play();
+  }
+
+  function stepBy(d) {
+    if (!state.replay) return;
+    pause();
+    seek(state.replay.k + d, d > 0);
+  }
+
+  function jump(k) {
+    if (!state.replay) return;
+    pause();
+    seek(k, false);
+  }
+
+  function animateStep(id) {
+    if (noMotion() || $('tab-graph').hidden) return;
+    const node = state.graphEls.nodes.get(id);
+    const body = node && node.querySelector('.node-body');
+    if (!body || typeof body.animate !== 'function') return;
+    const dur = Math.max(120, Math.min(450, REPLAY_EVEN_MS / (Number(state.replaySpeed) || 1) / 2));
+    body.animate([{ opacity: 0, transform: 'scale(0.6)' }, { opacity: 1, transform: 'scale(1)' }], { duration: dur, easing: 'ease-out' });
+    for (const e of state.graphEls.edges) {
+      if (e.from !== id || e.el.classList.contains('future')) continue;
+      const p = e.el.querySelector('.edge');
+      let len = 0;
+      try { len = p.getTotalLength(); } catch (_) { continue; }
+      // The arrowhead would sit at the target before the line reaches it.
+      const marker = p.getAttribute('marker-end');
+      p.removeAttribute('marker-end');
+      const dash = `${len}px ${len}px`;
+      const a = p.animate([{ strokeDasharray: dash, strokeDashoffset: `${len}px` }, { strokeDasharray: dash, strokeDashoffset: '0px' }],
+        { duration: dur * 1.5, delay: dur / 2, easing: 'ease-in-out', fill: 'backwards' });
+      const done = () => { if (marker) p.setAttribute('marker-end', marker); };
+      a.onfinish = done;
+      a.oncancel = done;
+    }
+  }
+
+  function renderReplayBar() {
+    const r = state.replay;
+    const n = state.events.length;
+    $('replay-start').hidden = !!r;
+    $('replay-start').disabled = n === 0;
+    $('replay-controls').hidden = !r;
+    if (!r) return;
+    const ev = state.events[r.k];
+    $('replay-play').textContent = r.playing ? '⏸︎ Pause' : '▶︎ Play';
+    $('replay-first').disabled = r.k === 0;
+    $('replay-back').disabled = r.k === 0;
+    $('replay-fwd').disabled = r.k >= n - 1;
+    $('replay-last').disabled = r.k >= n - 1;
+    const scrub = $('replay-scrub');
+    scrub.max = String(n);
+    scrub.value = String(r.k + 1);
+    $('replay-readout').textContent = `event ${r.k + 1} / ${n} - ${eventClock(ev.t)} - ${ev.type === 'observation' ? ev.data.tool : ev.data.kind}`;
+    $('replay-note').textContent = r.note;
+    $('replay-live').hidden = !state.live;
+  }
+
+  function setupReplay() {
+    const speed = load('replaySpeed', '1');
+    const pacing = load('replayPacing', 'even');
+    state.replaySpeed = SPEEDS.includes(speed) ? speed : '1';
+    state.replayPacing = PACINGS.includes(pacing) ? pacing : 'even';
+    $('replay-speed').value = state.replaySpeed;
+    $('replay-pacing').value = state.replayPacing;
+
+    $('replay-start').addEventListener('click', startReplay);
+    $('replay-stop').addEventListener('click', stopReplay);
+    $('replay-play').addEventListener('click', togglePlay);
+    $('replay-first').addEventListener('click', () => jump(0));
+    $('replay-back').addEventListener('click', () => stepBy(-1));
+    $('replay-fwd').addEventListener('click', () => stepBy(1));
+    $('replay-last').addEventListener('click', () => jump(state.events.length - 1));
+    $('replay-scrub').addEventListener('input', (ev) => jump(Number(ev.target.value) - 1));
+    $('replay-speed').addEventListener('change', (ev) => {
+      state.replaySpeed = ev.target.value;
+      save('replaySpeed', state.replaySpeed);
+      scheduleNext();
+    });
+    $('replay-pacing').addEventListener('change', (ev) => {
+      state.replayPacing = ev.target.value;
+      save('replayPacing', state.replayPacing);
+      scheduleNext();
+    });
+
+    document.addEventListener('keydown', (ev) => {
+      if (!state.replay || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const t = ev.target instanceof Element ? ev.target : null;
+      if (t && t.closest('input, select, textarea, [contenteditable], #resizer')) return;
+      switch (ev.key) {
+      case ' ':
+        // A focused button or node acts on Space by itself.
+        if (t && t.closest('button, .node, .tl-event')) return;
+        togglePlay();
+        break;
+      case 'ArrowLeft': stepBy(-1); break;
+      case 'ArrowRight': stepBy(1); break;
+      case 'Home': jump(0); break;
+      case 'End': jump(state.events.length - 1); break;
+      case 'Escape': stopReplay(); break;
+      default: return;
+      }
+      ev.preventDefault();
+    });
   }
 
   function highlight(id) {
     for (const n of $('graph').querySelectorAll('.node')) n.classList.toggle('selected', n.getAttribute('data-id') === id);
+    for (const n of $('timeline').querySelectorAll('.tl-event')) n.classList.toggle('selected', n.getAttribute('data-id') === id);
     for (const tr of $('triples').querySelectorAll('tbody tr')) tr.classList.toggle('selected', tr.dataset.claim === id);
   }
 
   // ---- details ----
 
-  function select(type, id) {
+  // follow: driven by the replay, which leaves the Details pane as the user set it.
+  function select(type, id, follow) {
     state.selected = { type, id };
-    setDetailCollapsed(false);
+    if (!follow) setDetailCollapsed(false);
     highlight(id);
     $('detail-pane').scrollTop = 0;
     if (type === 'claim') showClaim(id);
@@ -795,9 +1563,13 @@
   // ---- tabs and panes ----
 
   function showTab(name) {
+    if (!TABS.includes(name)) name = 'graph';
     for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-    for (const t of ['graph', 'triples', 'legend']) $('tab-' + t).hidden = t !== name;
+    for (const t of TABS) $('tab-' + t).hidden = t !== name;
+    $('replay-bar').hidden = name !== 'graph' && name !== 'timeline';
+    save('tab', name);
     if (name === 'graph' && !state.view) fitView();
+    if (name === 'timeline') renderTimeline();
   }
 
   function setDetailCollapsed(collapsed) {
@@ -850,6 +1622,13 @@
 
   function markUpdated() {
     const s = $('live-state');
+    if (state.replay) {
+      if (state.live) {
+        s.textContent = 'Live paused (replay)';
+        s.className = 'small muted';
+      }
+      return;
+    }
     s.textContent = (state.live ? 'Live · updated ' : 'Updated ') + clock(new Date());
     s.className = 'small muted' + (state.live ? ' on' : '');
   }
@@ -863,11 +1642,15 @@
     const listChanged = sig !== state.sessionsSig;
     state.sessionsSig = sig;
     if (state.sessionId && !list.some((s) => s.id === state.sessionId)) {
+      const empty = { observations: [], claims: [], edges: [], anchors: [], triples: [] };
       state.sessionId = null;
+      indexGraph(empty);
       state.graph = null;
       state.selected = null;
-      renderGraph({ observations: [], claims: [], edges: [], anchors: [], triples: [] });
+      renderGraph(empty);
+      renderTimeline();
       renderTriples();
+      renderReplayBar();
       $('detail').replaceChildren(el('p', { class: 'muted' }, 'Click a node.'));
     }
     if (listChanged) {
@@ -903,13 +1686,13 @@
     timer = state.live ? setTimeout(tick, ms) : null;
   }
 
-  // Polls while Live is on and the tab is visible; backs off on errors.
+  // Polls while Live is on, the tab is visible and no replay runs; backs off on errors.
   async function tick() {
     timer = null;
-    if (!state.live || document.hidden || ticking) return;
+    if (!state.live || document.hidden || ticking || state.replay) return;
     ticking = true;
     try {
-      await serial(() => poll(false));
+      await serial(() => (state.replay ? null : poll(false)));
       if (delay !== POLL_MS) setStatus('');
       delay = POLL_MS;
       markUpdated();
@@ -936,6 +1719,10 @@
       s.textContent = 'Paused';
       s.className = 'small muted';
     }
+    if (state.replay) {
+      markUpdated();
+      renderReplayBar();
+    }
   }
 
   // ---- wiring ----
@@ -947,11 +1734,17 @@
   $('toggle-detail').addEventListener('click', () => setDetailCollapsed(!$('layout').classList.contains('detail-collapsed')));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.live && !timer) tick(); });
 
-  setupPanZoom();
+  setupGraphPanZoom();
+  setupTimelinePanZoom();
+  setupHover($('graph'));
+  setupHover($('timeline'));
+  setupReplay();
   setupResizer();
+  if (window.ResizeObserver) new ResizeObserver(requestTimeline).observe($('timeline-wrap'));
   setDetailCollapsed(load('detailCollapsed', '0') === '1');
   state.live = load('live', '1') !== '0';
   $('live').checked = state.live;
+  showTab(load('tab', 'graph'));
 
   refresh().then(() => { if (state.live) schedule(POLL_MS); });
 })();

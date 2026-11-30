@@ -95,7 +95,7 @@ button {
 button:hover { border-color: var(--accent); }
 button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-input[type="search"] {
+input[type="search"], select {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -103,6 +103,10 @@ input[type="search"] {
   border-radius: 6px;
   padding: 4px 8px;
 }
+select { padding: 3px 4px; }
+input[type="range"] { accent-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+button:disabled:hover { border-color: var(--line); }
 
 .mono { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .small { font-size: 12px; }
@@ -245,12 +249,12 @@ button.copy { flex: none; padding: 0 8px; font-size: 12px; line-height: 20px; }
 .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); }
 
 .tab { flex: 1 1 auto; min-height: 0; overflow: auto; }
-#tab-graph, #tab-triples { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+#tab-graph, #tab-timeline, #tab-triples { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
 
 .toolbar { flex: none; display: flex; align-items: center; gap: 8px; }
 #triple-filter { flex: 1 1 auto; min-width: 0; }
 
-#graph-wrap {
+.canvas-wrap {
   position: relative;
   flex: 1 1 auto;
   min-height: 240px;
@@ -259,9 +263,34 @@ button.copy { flex: none; padding: 0 8px; font-size: 12px; line-height: 20px; }
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-#graph { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
-#graph.panning { cursor: grabbing; }
-#graph-empty { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; }
+.canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.canvas.panning { cursor: grabbing; }
+.canvas-empty { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; }
+
+/* ---- replay toolbar ---- */
+
+.replay-bar { flex-wrap: wrap; row-gap: 4px; }
+.replay-bar label { display: inline-flex; align-items: center; gap: 4px; }
+.replay-controls { display: inline-flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.replay-bar button.icon { min-width: 32px; padding: 4px 8px; }
+#replay-play { min-width: 84px; }
+#replay-scrub { flex: 1 1 160px; min-width: 100px; }
+#replay-readout { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#replay-note { color: var(--warn); }
+
+.tip {
+  position: fixed;
+  z-index: 10;
+  padding: 2px 8px;
+  font: 12px/1.6 var(--mono);
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
 
 /* ---- graph ---- */
 
@@ -274,6 +303,9 @@ button.copy { flex: none; padding: 0 8px; font-size: 12px; line-height: 20px; }
 .node .sublabel { font: 11px var(--font); fill: var(--muted); }
 .node.retracted { opacity: 0.5; }
 .node .strike { stroke: var(--fg); stroke-width: 1.2; }
+.node:not(.retracted) .strike, .node:not(.retracted) .retracted-note { display: none; }
+.node-body { transform-box: fill-box; transform-origin: center; }
+#graph.replaying .future { display: none; }
 
 .node-observation rect, .swatch.node-observation, .kind-pill.node-observation { fill: var(--observation); background: var(--observation); }
 .kind-fact rect, .swatch.kind-fact, .kind-pill.kind-fact { fill: var(--fact); background: var(--fact); }
@@ -290,10 +322,59 @@ button.copy { flex: none; padding: 0 8px; font-size: 12px; line-height: 20px; }
 .arrow-derives { fill: var(--derives); }
 .arrow-retracts { fill: var(--retracts); }
 
+/* wide and transparent, so that a thin edge is easy to hover */
+.edge-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.edge-g:hover .edge { stroke-width: 2.5; }
+
+/* ---- timeline ---- */
+
+.tl-band { fill: transparent; }
+.tl-band.alt { fill: var(--zebra); }
+.tl-sep { stroke: var(--line); }
+.tl-grid { stroke: var(--line); stroke-dasharray: 2 4; }
+.tl-gutter-bg { fill: var(--panel); }
+.tl-lane-label { font: 600 12px var(--font); fill: var(--fg); }
+.tl-lane-count { font-weight: 400; fill: var(--muted); }
+.tl-swatch { stroke: var(--muted); stroke-width: 1; }
+.tl-axis-bg { fill: var(--panel-2); }
+.tl-axis-line, .tl-tick { stroke: var(--muted); }
+.tl-tick-label { font: 11px var(--font); fill: var(--muted); }
+.tl-tick-date { font: 600 11px var(--font); fill: var(--fg); }
+
+.tl-event { cursor: pointer; }
+.tl-event circle { stroke: var(--muted); stroke-width: 1; }
+.tl-event.node-observation circle, circle.tl-swatch.node-observation { fill: var(--observation); }
+.tl-event.kind-fact circle, circle.tl-swatch.kind-fact { fill: var(--fact); }
+.tl-event.kind-inference circle, circle.tl-swatch.kind-inference { fill: var(--inference); }
+.tl-event.kind-hypothesis circle, circle.tl-swatch.kind-hypothesis { fill: var(--hypothesis); }
+.tl-event.kind-conclusion circle, circle.tl-swatch.kind-conclusion { fill: var(--conclusion); }
+.tl-event.kind-retraction circle, circle.tl-swatch.kind-retraction { fill: var(--retraction); }
+/* a halo in the panel colour keeps labels readable over the arcs */
+.tl-label { font: 12px var(--font); fill: var(--fg); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+.tl-id { fill: var(--muted); }
+.tl-event .strike { stroke: var(--fg); stroke-width: 1.2; }
+.tl-event:not(.retracted) .strike { display: none; }
+.tl-event.retracted { opacity: 0.5; }
+.tl-event.selected circle { stroke: var(--accent); stroke-width: 3; }
+.tl-event:focus { outline: none; }
+.tl-event:focus-visible circle { stroke: var(--accent); stroke-width: 2.5; }
+.tl-event.future { opacity: 0.45; }
+.tl-event.future circle { fill: var(--panel-2); stroke: var(--line); }
+.tl-event.future .tl-label, .tl-event.future .tl-id { fill: var(--muted); }
+.tl-arcs .edge-g { opacity: 0.55; }
+.tl-cursor { stroke: var(--accent); stroke-width: 2; }
+
+/* hovering a node: its edges stand out, the rest steps back */
+.linking .edge-g { opacity: 0.12; }
+.linking .edge-g.linked { opacity: 1; }
+.linking .edge-g.linked .edge { stroke-width: 2.5; }
+.linking .node:not(.linked), .linking .tl-event:not(.linked) { opacity: 0.35; }
+#timeline .edge-g.future { opacity: 0.06; }
+
 /* new since the previous load: the background fades, nothing moves */
 @keyframes fresh-fill { from { fill: var(--flash); } }
 @keyframes fresh-bg { from { background-color: var(--flash); } }
-.node.fresh rect { animation: fresh-fill 3s ease-out; }
+.node.fresh rect, .tl-event.fresh circle { animation: fresh-fill 3s ease-out; }
 tr.fresh td { animation: fresh-bg 3s ease-out; }
 
 /* ---- triples ---- */
