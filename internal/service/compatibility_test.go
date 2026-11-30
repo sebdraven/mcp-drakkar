@@ -2,12 +2,74 @@ package service
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/binary"
+	"hash/adler32"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// The empty DEX exercises the real CLI and JSON contract without a private
+// corpus. It checks the missing-target case, not non-empty graph traversal.
+func TestCompatibilityCallgraph(t *testing.T) {
+	bin := os.Getenv("DRAKKAR_COMPAT_BIN")
+	if bin == "" {
+		t.Skip("set DRAKKAR_COMPAT_BIN to an absolute Drakkar binary path")
+	}
+	if !filepath.IsAbs(bin) || filepath.Base(bin) != "drakkar" {
+		t.Fatal("DRAKKAR_COMPAT_BIN must be absolute and named drakkar")
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s, base := testService(t)
+	data := make([]byte, 140)
+	copy(data, "dex\n035\x00")
+	put32 := func(at int, v uint32) { binary.LittleEndian.PutUint32(data[at:], v) }
+	put32(32, uint32(len(data)))
+	put32(36, 112)
+	put32(40, 0x12345678)
+	put32(52, 112) // map_off
+	put32(104, 28)
+	put32(108, 112)
+	put32(112, 2) // header and map_list entries
+	put32(120, 1)
+	binary.LittleEndian.PutUint16(data[128:], 0x1000)
+	put32(132, 1)
+	put32(136, 112)
+	signature := sha1.Sum(data[32:])
+	copy(data[12:32], signature[:])
+	put32(8, adler32.Checksum(data[12:]))
+	path := filepath.Join(base, "empty.dex")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	depth, maxNodes := 2, 10
+	env, err := s.Callgraph(context.Background(), CallgraphInput{
+		Path: path, Class: "Lcompat/Missing;", Method: "run()V",
+		Depth: &depth, Direction: "both", MaxNodes: &maxNodes,
+		OutDir: filepath.Join(base, "callgraph"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !env.Drakkar.Complete {
+		t.Fatalf("callgraph failed: %+v, stderr %+v", env.Drakkar, env.Stderr)
+	}
+	head, ok := env.Result.(map[string]any)
+	if !ok || head["mode"] != "callgraph" || mapOf(head["target"])["found"] != false {
+		t.Fatalf("unexpected callgraph head: %+v", env.Result)
+	}
+	for _, key := range []string{"nodes", "edges", "roots.paths"} {
+		tail, ok := env.Tails[key]
+		if !ok || tail.Total != 0 {
+			t.Errorf("expected empty %s tail, got %+v", key, tail)
+		}
+	}
+	if !strings.Contains(strings.Join(env.Notes, "\n"), "target.found is false") {
+		t.Fatalf("missing target note: %q", env.Notes)
+	}
+}
 
 // Opt-in: normal CI needs neither Drakkar nor a sample corpus.
 func TestCompatibilityNative(t *testing.T) {

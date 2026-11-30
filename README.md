@@ -66,21 +66,24 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.17.6
+mcp-drakkar 0.18.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.9.0 (dbb33076d7709c2c047d5070b2c2db3c957ec47b)
+drakkar tested: 0.9.0 (ad1d0355f3abfe0f6c9394a771695fc0ae5fde9d, local source build with callgraph)
 ```
 
 `drakkar tested` identifies the exact Drakkar source used for compatibility
-validation. The current surface is checked against 0.9.0, including stack-reload
-aliases in native slices and the refined fragment rules in async graphs.
-The official macOS ARM64 release binary and the locally resolved 0.9.0 build
-both passed these targeted checks. The commit above identifies the official
-release; the local build does not expose its source commit.
-Drakkar 0.9.0 also updates DEX decompilation and fidelity reporting; these
-checks do not validate those modes or all APK analysis modes.
+validation. The current surface is checked against a local source build of
+0.9.0 at the commit above, including the callgraph flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. This is not
+the official v0.9.0 release: that release predates the callgraph mode.
+The build was produced with `cargo build --locked --release` from a clean
+`feat/callgraph-slice` checkout; its macOS ARM64 SHA-256 is
+`be6532cb0cbc68c83aeda4617ec5af2eabc87f36c31154943b23d67316f63f61`.
+The real callgraph check covers a missing target in a generated empty DEX,
+not non-empty graph traversal. These checks do not validate DEX decompilation,
+fidelity reporting or all APK analysis modes.
 The older version requirements mentioned below describe when individual modes
 first became available, not the current validation target.
 
@@ -1536,8 +1539,8 @@ against a stub `drakkar` script, the output directory on a temporary directory,
 and the tool registration over an in-memory MCP transport. So CI needs no Rust
 toolchain, no samples, and no macOS.
 
-For opt-in compatibility checks, build or obtain the Drakkar 0.9.0 binary first,
-then run:
+For opt-in compatibility checks, first build the Drakkar revision identified
+by `drakkar tested` above (the official v0.9.0 lacks callgraph), then run:
 
 ```sh
 DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./internal/service -run TestCompatibility -v -count=1
@@ -1546,7 +1549,9 @@ DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./intern
 These tests check that every whitelisted flag appears in the CLI help, verify
 the reported version, and run the real native slice and async-graph tools on a
 generated AArch64 ELF. They assert both aliased and exact sources, alias notes,
-fragment edge lifting and retention of standalone function edges. No corpus,
+fragment edge lifting and retention of standalone function edges. They also
+run callgraph on a generated empty DEX and check the missing-target JSON,
+head/tail split and explanatory note. No corpus,
 network analysis, installation or Rust build is performed by the tests.
 The normal suite separately covers `alias_depth`, truncation and report parsing
 with fixtures. This is targeted native compatibility validation, not an
