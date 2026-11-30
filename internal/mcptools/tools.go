@@ -45,7 +45,15 @@ drakkar.complete is true only when drakkar exited 0, did not time out, was not c
 
 Any call that may run past a minute — a bulk directory, drakkar_diff_matrix, drakkar_diff_dex, drakkar_diff_explain, drakkar_decompile, drakkar_dart_snapshot, drakkar_native_strings, drakkar_bundle, drakkar_scan, drakkar_native with disasm, drakkar_native_symex, drakkar_native_xrefs, drakkar_native_words, drakkar_native_vtables, drakkar_native_labels, drakkar_native_find, drakkar_native_slice, drakkar_native_async_graph, drakkar_native_fields — should pass background=true with an out_dir: a client or bridge that gives up on a request cancels it, and drakkar with it. The call then answers at once with a job_id; drakkar_job_status gives the state and, once the job has ended, the envelope. At most DRAKKAR_MAX_JOBS jobs run at once. Every call that ran drakkar leaves envelope.json in its output directory, the whole envelope: the on-disk record of what the call gave, even when the answer never reached the client.
 
+Flags with a Drakkar default are omitted unless you set them, so Drakkar decides. SHA-256 values are never truncated, here or anywhere in the output.
+
+<<<<<<< Updated upstream
+When the reasoning ledger is on (DRAKKAR_LEDGER_DB), call trace_session_start at the start of an analysis: every Drakkar call is then recorded by the server as an observation, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.`
+||||||| Stash base
 Flags with a Drakkar default are omitted unless you set them, so Drakkar decides. SHA-256 values are never truncated, here or anywhere in the output.`
+=======
+When Muninn, the reasoning record, is on (DRAKKAR_MUNINN_DB), call trace_session_start at the start of an analysis: every Drakkar call is then recorded by the server as an observation, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.`
+>>>>>>> Stashed changes
 
 type registry struct{ svc *service.Service }
 
@@ -399,7 +407,14 @@ func Register(s *mcp.Server, svc *service.Service) {
 		Name: "drakkar_job_status",
 		Description: "Report a background job by job_id, from this server's registry, or by out_dir, from the job.json and envelope.json written there, which also works after a restart of the server. " +
 			"Gives the state (running, done, failed, cancelled), the elapsed time and, once the job has ended, the envelope the original tool built, cut by that call's max_rows. " +
+			"done means drakkar ran to an end, not that the run was whole: read envelope.drakkar.complete. A job.json still at running that no server holds any more is reported as orphaned: its output is partial and nothing will finish it. " +
+<<<<<<< Updated upstream
+			"When the reasoning ledger recorded the job, the envelope from the registry carries its observation_id; the one read back from out_dir does not.",
+||||||| Stash base
 			"done means drakkar ran to an end, not that the run was whole: read envelope.drakkar.complete. A job.json still at running that no server holds any more is reported as orphaned: its output is partial and nothing will finish it.",
+=======
+			"When Muninn, the reasoning record, recorded the job, the envelope from the registry carries its observation_id; the one read back from out_dir does not.",
+>>>>>>> Stashed changes
 	}, r.jobStatus)
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -414,6 +429,13 @@ func Register(s *mcp.Server, svc *service.Service) {
 		Description: "List the background jobs this server process knows of, oldest first, with state, tool, out_dir, argv and timestamps, plus how many are running against DRAKKAR_MAX_JOBS. " +
 			"No envelope: drakkar_job_status gives that for one job. Jobs from an earlier server process are not listed; their job.json in out_dir is.",
 	}, r.jobList)
+
+<<<<<<< Updated upstream
+	registerTrace(s, svc.Ledger())
+||||||| Stash base
+=======
+	registerTrace(s, svc.Muninn())
+>>>>>>> Stashed changes
 }
 
 // run sends every call that invokes drakkar through Service.Do, which writes

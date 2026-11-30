@@ -3,10 +3,18 @@ package mcptools
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+<<<<<<< Updated upstream
+	"github.com/sebdraven/mcp-drakkar/internal/ledger"
+||||||| Stash base
+=======
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+>>>>>>> Stashed changes
 	"github.com/sebdraven/mcp-drakkar/internal/service"
 )
 
@@ -55,11 +63,22 @@ var wantTools = []string{
 	"drakkar_scan",
 	"drakkar_strings",
 	"drakkar_version",
+	"trace_claim",
+	"trace_export",
+	"trace_export_annotations",
+	"trace_retract",
+	"trace_session_close",
+	"trace_session_start",
 }
 
 // connect registers the tools against a real server and lists them over an
 // in-memory transport. It runs no drakkar: nothing here leaves the process.
 func connect(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	return connectService(t, service.New(service.DefaultTimeouts()))
+}
+
+func connectService(t *testing.T, svc *service.Service) *mcp.ClientSession {
 	t.Helper()
 	ctx := context.Background()
 
@@ -72,7 +91,7 @@ func connect(t *testing.T) *mcp.ClientSession {
 	// AddTool panics when a schema cannot be inferred from an input or output
 	// type, which would leave the server dead on arrival. Registering here is what
 	// catches that before a release rather than on a client's first connection.
-	Register(server, service.New(service.DefaultTimeouts()))
+	Register(server, svc)
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
@@ -133,8 +152,156 @@ func TestEveryToolIsRegisteredWithASchema(t *testing.T) {
 
 func TestToolNamesAreNamespaced(t *testing.T) {
 	for name := range listTools(t, connect(t)) {
-		if !strings.HasPrefix(name, "drakkar_") {
+		if !strings.HasPrefix(name, "drakkar_") && !strings.HasPrefix(name, "trace_") {
 			t.Errorf("tool %q is not namespaced", name)
+		}
+	}
+}
+
+<<<<<<< Updated upstream
+// Without DRAKKAR_LEDGER_DB the trace_* tools are still listed, and each one
+// answers how to turn the ledger on rather than failing obscurely.
+func TestTraceToolsSayTheLedgerIsDisabled(t *testing.T) {
+	cs := connect(t)
+	calls := map[string]map[string]any{
+		"trace_session_start":      {"title": "a sample"},
+		"trace_session_close":      {},
+		"trace_claim":              {"text": "x", "kind": "hypothesis"},
+		"trace_retract":            {"claim_id": "x", "reason": "y"},
+		"trace_export":             {},
+		"trace_export_annotations": {},
+	}
+	for name, args := range calls {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !res.IsError || len(res.Content) == 0 {
+			t.Errorf("%s: answered %+v, want an error", name, res)
+			continue
+		}
+		text, ok := res.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(text.Text, "DRAKKAR_LEDGER_DB") || !strings.Contains(text.Text, "disabled") {
+			t.Errorf("%s: %+v does not say the ledger is disabled and how to enable it", name, res.Content[0])
+		}
+	}
+}
+
+func TestTraceExportsNameMcpDrakkarAsTheirExporter(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ledger.db")
+	store, err := ledger.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sess, _, err := store.StartSession(context.Background(), "a sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(service.DefaultTimeouts())
+	svc.UseLedger(store)
+	cs := connectService(t, svc)
+
+	for tool, path := range map[string]string{
+		"trace_export":             ledger.ExportPath(dbPath, sess.ID),
+		"trace_export_annotations": ledger.AnnotationsPath(dbPath, sess.ID),
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: err=%v result=%+v", tool, err, res)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Generator ledger.Generator `json:"generator"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Generator.ExportedBy.Name != "mcp-drakkar" || doc.Generator.ServerVersions == nil {
+			t.Errorf("%s: generator = %+v", tool, doc.Generator)
+		}
+	}
+}
+
+func TestInstructionsTellHowToUseTheLedger(t *testing.T) {
+	for _, want := range []string{"trace_session_start", "trace_claim", "observation_id", "DRAKKAR_LEDGER_DB"} {
+||||||| Stash base
+=======
+// Without DRAKKAR_MUNINN_DB the trace_* tools are still listed, and each one
+// answers how to turn Muninn on rather than failing obscurely.
+func TestTraceToolsSayMuninnIsDisabled(t *testing.T) {
+	cs := connect(t)
+	calls := map[string]map[string]any{
+		"trace_session_start":      {"title": "a sample"},
+		"trace_session_close":      {},
+		"trace_claim":              {"text": "x", "kind": "hypothesis"},
+		"trace_retract":            {"claim_id": "x", "reason": "y"},
+		"trace_export":             {},
+		"trace_export_annotations": {},
+	}
+	for name, args := range calls {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !res.IsError || len(res.Content) == 0 {
+			t.Errorf("%s: answered %+v, want an error", name, res)
+			continue
+		}
+		text, ok := res.Content[0].(*mcp.TextContent)
+		if !ok || !strings.Contains(text.Text, "DRAKKAR_MUNINN_DB") || !strings.Contains(text.Text, "disabled") {
+			t.Errorf("%s: %+v does not say Muninn is disabled and how to enable it", name, res.Content[0])
+		}
+	}
+}
+
+func TestTraceExportsNameMcpDrakkarAsTheirExporter(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "muninn.db")
+	store, err := muninn.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sess, _, err := store.StartSession(context.Background(), "a sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(service.DefaultTimeouts())
+	svc.UseMuninn(store)
+	cs := connectService(t, svc)
+
+	for tool, path := range map[string]string{
+		"trace_export":             muninn.ExportPath(dbPath, sess.ID),
+		"trace_export_annotations": muninn.AnnotationsPath(dbPath, sess.ID),
+	} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: err=%v result=%+v", tool, err, res)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Generator muninn.Generator `json:"generator"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.Generator.ExportedBy.Name != "mcp-drakkar" || doc.Generator.ServerVersions == nil {
+			t.Errorf("%s: generator = %+v", tool, doc.Generator)
+		}
+	}
+}
+
+func TestInstructionsTellHowToUseMuninn(t *testing.T) {
+	for _, want := range []string{"trace_session_start", "trace_claim", "observation_id", "DRAKKAR_MUNINN_DB"} {
+>>>>>>> Stashed changes
+		if !strings.Contains(Instructions, want) {
+			t.Errorf("the instructions do not mention %q", want)
 		}
 	}
 }
