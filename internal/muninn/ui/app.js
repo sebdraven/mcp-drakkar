@@ -366,6 +366,8 @@
     const svg = $('graph');
     svg.replaceChildren();
     state.bounds = null;
+    state.graphEls = { nodes: new Map(), edges: [] };
+    hideTip();
     const empty = g.observations.length === 0 && g.claims.length === 0;
     $('graph-empty').hidden = !empty;
     if (empty) return;
@@ -395,79 +397,132 @@
     const height = MARGIN * 2 + rows.length * NODE_H + (rows.length - 1) * GAP_Y;
     state.bounds = { w: width, h: height };
 
-    const defs = svgEl('defs');
-    for (const t of ['supports', 'derives', 'retracts']) {
-      const m = svgEl('marker', { id: 'arrow-' + t, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
-      m.append(svgEl('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow arrow-' + t }));
-      defs.append(m);
-    }
-
     const box = new Map();
     rows.forEach((row, k) => {
       const rowW = row.length * NODE_W + (row.length - 1) * GAP_X;
       const x0 = (width - rowW) / 2;
       const y = height - MARGIN - NODE_H - k * (NODE_H + GAP_Y);
-      row.forEach((n, i) => box.set(n.id, { x: x0 + i * (NODE_W + GAP_X), y, n }));
+      row.forEach((n, i) => box.set(n.id, { x: x0 + i * (NODE_W + GAP_X), y, k, n }));
     });
 
     const edgeLayer = svgEl('g', { class: 'edges' });
-    for (const e of g.edges) {
-      const a = box.get(e.from);
-      const b = box.get(e.to);
-      if (!a || !b) continue;
-      const ax = a.x + NODE_W / 2;
-      const bx = b.x + NODE_W / 2;
-      let ay, by;
-      if (a.y < b.y) { ay = a.y + NODE_H; by = b.y; } else if (a.y > b.y) { ay = a.y; by = b.y + NODE_H; } else { ay = a.y + NODE_H; by = b.y + NODE_H; }
-      const bend = a.y === b.y ? 40 : (by - ay) / 2;
-      const d = a.y === b.y
-        ? `M${ax},${ay} C${ax},${ay + bend} ${bx},${by + bend} ${bx},${by}`
-        : `M${ax},${ay} C${ax},${ay + bend} ${bx},${by - bend} ${bx},${by}`;
-      const p = svgEl('path', { d, class: 'edge edge-' + e.type, 'marker-end': `url(#arrow-${e.type})` });
-      const t = svgEl('title');
-      t.textContent = e.type;
-      p.append(t);
-      edgeLayer.append(p);
+    for (const d of graphEdges(g, box)) {
+      const el = edgeEl(d.e, d.path, 'g');
+      state.graphEls.edges.push({ el, from: d.e.from, to: d.e.to });
+      edgeLayer.append(el);
     }
 
     const nodeLayer = svgEl('g', { class: 'nodes' });
-    for (const { x, y, n } of box.values()) nodeLayer.append(graphNode(n, x, y));
+    for (const { x, y, n } of box.values()) {
+      const el = graphNode(n, x, y);
+      state.graphEls.nodes.set(n.id, el);
+      nodeLayer.append(el);
+    }
 
     const vp = svgEl('g', { id: 'viewport' });
     vp.append(edgeLayer, nodeLayer);
-    svg.append(defs, vp);
+    svg.append(arrowDefs('g'), vp);
+    paintGraphState();
+    refocus(svg);
     if (state.view) applyView();
     else fitView();
   }
 
+  // The ends of the edges leaving or entering one node are spread along its
+  // border, ordered by where the other end lies, so arrowheads never sit on
+  // one another; an edge that skips layers bows sideways off the others.
+  function graphEdges(g, box) {
+    const list = [];
+    const outs = new Map();
+    const ins = new Map();
+    const push = (m, k, v) => {
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(v);
+    };
+    for (const e of g.edges) {
+      const a = box.get(e.from);
+      const b = box.get(e.to);
+      if (!a || !b) continue;
+      const d = { e, a, b };
+      list.push(d);
+      push(outs, e.from, d);
+      push(ins, e.to, d);
+    }
+    const spread = (ds, key, own, other) => {
+      ds.sort((p, q) => other(p).x - other(q).x);
+      ds.forEach((d, i) => { d[key] = own(d).x + PORT_INSET + (NODE_W - 2 * PORT_INSET) * (i + 1) / (ds.length + 1); });
+    };
+    for (const ds of outs.values()) spread(ds, 'sx', (d) => d.a, (d) => d.b);
+    for (const ds of ins.values()) spread(ds, 'tx', (d) => d.b, (d) => d.a);
+
+    for (const d of list) {
+      const { a, b, sx, tx } = d;
+      if (a.y === b.y) {
+        const y = a.y + NODE_H;
+        d.path = `M${r1(sx)},${y} C${r1(sx)},${y + 48} ${r1(tx)},${y + 48} ${r1(tx)},${y}`;
+        continue;
+      }
+      const down = a.y < b.y;
+      const ay = down ? a.y + NODE_H : a.y;
+      const by = down ? b.y : b.y + NODE_H;
+      const dy = by - ay;
+      const skip = Math.abs(a.k - b.k) - 1;
+      const bow = skip > 0 ? (tx >= sx ? 1 : -1) * Math.min(96, 28 * skip) : 0;
+      d.path = `M${r1(sx)},${ay} C${r1(sx + bow)},${r1(ay + dy * 0.45)} ${r1(tx + bow)},${r1(by - dy * 0.45)} ${r1(tx)},${by}`;
+    }
+    return list;
+  }
+
+  // Replay visibility and retraction state, without moving anything.
+  function paintGraphState() {
+    $('graph').classList.toggle('replaying', !!state.replay);
+    for (const [id, n] of state.graphEls.nodes) {
+      n.classList.toggle('future', isFuture(id));
+      n.classList.toggle('retracted', isRetracted(id));
+    }
+    for (const e of state.graphEls.edges) e.el.classList.toggle('future', isFuture(e.from) || isFuture(e.to));
+  }
+
   function graphNode(n, x, y) {
-    const retracted = n.type === 'claim' && n.data.status === 'retracted';
+    // Strike and note are drawn for any claim retracted by the end of the
+    // session; the retracted class decides whether they show yet.
+    const strikable = n.type === 'claim' && willBeRetracted(n.id);
     const cls = ['node', n.type === 'observation' ? 'node-observation' : 'kind-' + n.data.kind];
-    if (retracted) cls.push('retracted');
     if (state.fresh.has(n.id)) cls.push('fresh');
     if (state.selected && state.selected.id === n.id) cls.push('selected');
     const gEl = svgEl('g', { class: cls.join(' '), transform: `translate(${x},${y})`, tabindex: 0, 'data-id': n.id });
-    gEl.append(svgEl('rect', { width: NODE_W, height: NODE_H, rx: 6, ry: 6 }));
+    // Scaled when the node appears in a replay; the outer group keeps the position.
+    const body = svgEl('g', { class: 'node-body' });
+    gEl.append(body);
+    body.append(svgEl('rect', { width: NODE_W, height: NODE_H, rx: 6, ry: 6 }));
 
     const inner = NODE_W - 2 * NODE_PAD;
     const label = n.type === 'observation' ? n.data.tool : n.data.text;
-    const sub = n.type === 'observation'
-      ? (n.data.complete ? 'complete' : 'partial') + ' · exit ' + n.data.exit_code
-      : n.data.kind + (n.data.confidence ? ' · ' + n.data.confidence : '') + (retracted ? ' · retracted' : '');
 
     wrapLines(label, FONT_LABEL, inner, 2).forEach((line, i) => {
       const ty = 20 + i * 17;
       const t = svgEl('text', { x: NODE_PAD, y: ty, class: 'label' });
       t.textContent = line;
-      gEl.append(t);
-      if (retracted) {
+      body.append(t);
+      if (strikable) {
         const w = Math.min(inner, textWidth(line, FONT_LABEL));
-        gEl.append(svgEl('line', { x1: NODE_PAD, y1: ty - 4, x2: NODE_PAD + w, y2: ty - 4, class: 'strike' }));
+        body.append(svgEl('line', { x1: NODE_PAD, y1: ty - 4, x2: NODE_PAD + w, y2: ty - 4, class: 'strike' }));
       }
     });
     const s = svgEl('text', { x: NODE_PAD, y: NODE_H - 9, class: 'sublabel' });
-    s.textContent = wrapLines(sub, FONT_SUB, inner, 1)[0];
-    gEl.append(s);
+    if (n.type === 'observation') {
+      s.textContent = wrapLines((n.data.complete ? 'complete' : 'partial') + ' · exit ' + n.data.exit_code, FONT_SUB, inner, 1)[0];
+    } else {
+      const base = n.data.kind + (n.data.confidence ? ' · ' + n.data.confidence : '');
+      const note = strikable ? ' · retracted' : '';
+      s.textContent = wrapLines(base, FONT_SUB, inner - textWidth(note, FONT_SUB), 1)[0];
+      if (note) {
+        const ts = svgEl('tspan', { class: 'retracted-note' });
+        ts.textContent = note;
+        s.append(ts);
+      }
+    }
+    body.append(s);
 
     const tip = svgEl('title');
     tip.textContent = n.type === 'observation' ? n.data.tool + ' ' + n.id : n.data.text;
