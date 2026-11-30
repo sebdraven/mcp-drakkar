@@ -7,10 +7,19 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sebdraven/mcp-drakkar/internal/drakkar"
+<<<<<<< Updated upstream
+	"github.com/sebdraven/mcp-drakkar/internal/ledger"
+||||||| Stash base
+=======
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+>>>>>>> Stashed changes
 	"github.com/sebdraven/mcp-drakkar/internal/mcptools"
 	"github.com/sebdraven/mcp-drakkar/internal/service"
 	"github.com/sebdraven/mcp-drakkar/internal/version"
@@ -44,6 +53,35 @@ func main() {
 		log.Printf("drakkar is not callable, so every analysis tool will refuse: %v", err)
 	} else {
 		log.Printf("drakkar: %s", path)
+	}
+
+<<<<<<< Updated upstream
+	// Opt-in, and never fatal: without a usable ledger the server runs exactly
+	// as it does with none, and the trace_* tools say the ledger is off.
+	if path := strings.TrimSpace(os.Getenv(ledger.EnvVar)); path != "" {
+		if !filepath.IsAbs(path) {
+			log.Printf("%s=%q is not an absolute path; the reasoning ledger stays disabled", ledger.EnvVar, path)
+		} else if store, err := ledger.Open(path); err != nil {
+			log.Printf("the reasoning ledger stays disabled: %v", err)
+		} else {
+			defer store.Close()
+			svc.UseLedger(store)
+			log.Printf("reasoning ledger: %s", store.Path())
+||||||| Stash base
+=======
+	// Opt-in, and never fatal: without a usable Muninn database the server
+	// runs exactly as it does with none, and the trace_* tools say Muninn is off.
+	if path := strings.TrimSpace(os.Getenv(muninn.EnvVar)); path != "" {
+		if !filepath.IsAbs(path) {
+			log.Printf("%s=%q is not an absolute path; Muninn, the reasoning record, stays disabled", muninn.EnvVar, path)
+		} else if store, err := muninn.Open(path); err != nil {
+			log.Printf("Muninn, the reasoning record, stays disabled: %v", err)
+		} else {
+			defer store.Close()
+			svc.UseMuninn(store)
+			log.Printf("Muninn, the reasoning record: %s", store.Path())
+>>>>>>> Stashed changes
+		}
 	}
 
 	server := mcp.NewServer(&mcp.Implementation{
