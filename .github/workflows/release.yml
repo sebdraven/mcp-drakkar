@@ -79,21 +79,10 @@ jobs:
           # workflow has no business knowing a value that lives in the code.
           ldflags="-s -w -X github.com/sebdraven/mcp-drakkar/internal/version.Commit=${COMMIT}"
           go build -trimpath -ldflags="$ldflags" -o "mcp-drakkar-${suffix}" ./cmd/mcp-drakkar
-<<<<<<< Updated upstream
-          go build -trimpath -ldflags="$ldflags" -o "drakkar-ledger-${suffix}" ./cmd/drakkar-ledger
-||||||| Stash base
-=======
           go build -trimpath -ldflags="$ldflags" -o "drakkar-muninn-${suffix}" ./cmd/drakkar-muninn
->>>>>>> Stashed changes
           # shasum, not sha256sum: the latter is absent from the macOS runner.
           # One line per binary.
-<<<<<<< Updated upstream
-          shasum -a 256 "mcp-drakkar-${suffix}" "drakkar-ledger-${suffix}" > "checksums-${suffix}.txt"
-||||||| Stash base
-          shasum -a 256 "mcp-drakkar-${suffix}" > "checksums-${suffix}.txt"
-=======
           shasum -a 256 "mcp-drakkar-${suffix}" "drakkar-muninn-${suffix}" > "checksums-${suffix}.txt"
->>>>>>> Stashed changes
           cat "checksums-${suffix}.txt"
 
       - name: publish the artefacts
@@ -112,10 +101,5 @@ jobs:
           gh release create "$TAG" --generate-notes --verify-tag || true
           gh release upload "$TAG" --clobber \
             "mcp-drakkar-${suffix}" \
-<<<<<<< Updated upstream
-            "drakkar-ledger-${suffix}" \
-||||||| Stash base
-=======
             "drakkar-muninn-${suffix}" \
->>>>>>> Stashed changes
             "checksums-${suffix}.txt"
