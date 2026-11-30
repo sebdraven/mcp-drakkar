@@ -14,6 +14,27 @@
   const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const FONT_LABEL = '13px ' + FONT_FAMILY;
   const FONT_SUB = '11px ' + FONT_FAMILY;
+  const FONT_TL = '12px ' + FONT_FAMILY;
+
+  const KINDS = ['fact', 'inference', 'hypothesis', 'conclusion', 'retraction'];
+  const LANES = ['observation', ...KINDS];
+  const EDGE_TYPES = ['supports', 'derives', 'retracts'];
+  const TABS = ['graph', 'timeline', 'triples', 'legend'];
+  const PORT_INSET = 14;
+
+  // Timeline geometry in screen pixels: the time axis zooms, the text does not.
+  const TL = { left: 132, right: 16, top: 56, axisH: 40, rowH: 22, lanePad: 6, r: 6, labelMax: 220 };
+  const DAY_MS = 86400000;
+  const TICK_STEPS = [100, 250, 500, 1e3, 2e3, 5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5,
+    108e5, 216e5, 432e5, DAY_MS, 2 * DAY_MS, 7 * DAY_MS, 14 * DAY_MS, 28 * DAY_MS];
+  const TICK_MIN_PX = 96;
+  const TL_MIN_RANGE_MS = 100;
+
+  const SPEEDS = ['0.5', '1', '2', '4', '8'];
+  const PACINGS = ['even', 'real'];
+  const REPLAY_EVEN_MS = 900;
+  const REPLAY_GAP_CAP_MS = 2500;
+  const REPLAY_MIN_MS = 60;
 
   const POLL_MS = 2000;
   const POLL_MAX_MS = 30000;
@@ -38,9 +59,18 @@
     bounds: null,
     view: null,
     live: true,
+    events: [],
+    eventById: new Map(),
+    retractedBy: new Map(),
+    graphEls: { nodes: new Map(), edges: [] },
+    tl: null,
+    replay: null,
+    replaySpeed: '1',
+    replayPacing: 'even',
   };
 
   const $ = (id) => document.getElementById(id);
+  const r1 = (n) => Math.round(n * 10) / 10;
 
   // ---- storage: a convenience, never required ----
 
