@@ -79,8 +79,10 @@ jobs:
           # workflow has no business knowing a value that lives in the code.
           ldflags="-s -w -X github.com/sebdraven/mcp-drakkar/internal/version.Commit=${COMMIT}"
           go build -trimpath -ldflags="$ldflags" -o "mcp-drakkar-${suffix}" ./cmd/mcp-drakkar
+          go build -trimpath -ldflags="$ldflags" -o "drakkar-muninn-${suffix}" ./cmd/drakkar-muninn
           # shasum, not sha256sum: the latter is absent from the macOS runner.
-          shasum -a 256 "mcp-drakkar-${suffix}" > "checksums-${suffix}.txt"
+          # One line per binary.
+          shasum -a 256 "mcp-drakkar-${suffix}" "drakkar-muninn-${suffix}" > "checksums-${suffix}.txt"
           cat "checksums-${suffix}.txt"
 
       - name: publish the artefacts
@@ -99,4 +101,5 @@ jobs:
           gh release create "$TAG" --generate-notes --verify-tag || true
           gh release upload "$TAG" --clobber \
             "mcp-drakkar-${suffix}" \
+            "drakkar-muninn-${suffix}" \
             "checksums-${suffix}.txt"

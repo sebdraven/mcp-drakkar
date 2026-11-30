@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drakkar Muninn</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Muninn, the reasoning record</h1>
+  <button id="refresh" type="button">Refresh</button>
+  <span id="status" role="status"></span>
+</header>
+<main>
+  <nav id="sessions-pane" aria-label="Sessions">
+    <h2>Sessions</h2>
+    <ul id="sessions"></ul>
+  </nav>
+
+  <section id="session-pane">
+    <h2 id="session-title">No session selected</h2>
+    <p id="session-meta" class="mono muted"></p>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="graph" aria-selected="true">Graph</button>
+      <button type="button" role="tab" data-tab="triples" aria-selected="false">Triples</button>
+      <button type="button" role="tab" data-tab="legend" aria-selected="false">Legend</button>
+    </div>
+
+    <div id="tab-graph" class="tab" role="tabpanel">
+      <div id="graph-wrap"><svg id="graph" xmlns="http://www.w3.org/2000/svg" width="0" height="0"></svg></div>
+    </div>
+
+    <div id="tab-triples" class="tab" role="tabpanel" hidden>
+      <input id="triple-filter" type="search" placeholder="Filter subject, predicate or object" autocomplete="off">
+      <table id="triples">
+        <thead><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Claim</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div id="tab-legend" class="tab" role="tabpanel" hidden>
+      <h3>Nodes</h3>
+      <dl class="legend">
+        <dt><span class="swatch node-observation"></span>observation</dt>
+        <dd>One Drakkar call, recorded by mcp-drakkar itself when the call wrote its envelope.json. The model can neither create nor change one. Drawn on the bottom layer.</dd>
+        <dt><span class="swatch kind-fact"></span>fact</dt>
+        <dd>Something an observation shows. Must cite at least one observation in supports.</dd>
+        <dt><span class="swatch kind-inference"></span>inference</dt>
+        <dd>Reasoned from observations or earlier claims. Must cite at least one of either.</dd>
+        <dt><span class="swatch kind-hypothesis"></span>hypothesis</dt>
+        <dd>A candidate explanation not yet established. May cite nothing.</dd>
+        <dt><span class="swatch kind-conclusion"></span>conclusion</dt>
+        <dd>A result of the analysis. Must cite at least one observation or claim. Drawn on the top layer.</dd>
+        <dt><span class="swatch kind-retraction"></span>retraction</dt>
+        <dd>Withdraws exactly one earlier claim; its text is the reason. Claims are never edited or deleted: they are retracted.</dd>
+      </dl>
+      <p>Claims are layered by depth: one above the deepest claim they derive from, observations being depth 0.</p>
+
+      <h3>Edges</h3>
+      <dl class="legend">
+        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-supports" x1="0" y1="5" x2="40" y2="5"/></svg>supports</dt>
+        <dd>From a claim to an observation it cites.</dd>
+        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-derives" x1="0" y1="5" x2="40" y2="5"/></svg>derives</dt>
+        <dd>From a claim to an earlier claim it builds on.</dd>
+        <dt><svg class="edge-sample" width="40" height="10"><line class="edge edge-retracts" x1="0" y1="5" x2="40" y2="5"/></svg>retracts</dt>
+        <dd>From a retraction to the claim it withdraws.</dd>
+      </dl>
+
+      <h3>Status</h3>
+      <dl class="legend">
+        <dt>active</dt><dd>The claim stands.</dd>
+        <dt class="struck">retracted</dt><dd>A later retraction withdrew it. It stays in Muninn and in the exports, struck through here.</dd>
+      </dl>
+
+      <h3>Integrity</h3>
+      <dl class="legend">
+        <dt><span class="badge integrity-ok">ok</span></dt><dd>envelope.json is in out_dir and its SHA-256 is the one recorded with the observation.</dd>
+        <dt><span class="badge integrity-missing">missing</span></dt><dd>envelope.json is no longer in out_dir.</dd>
+        <dt><span class="badge integrity-mismatch">mismatch</span></dt><dd>envelope.json is there but its SHA-256 differs from the recorded one: it was rewritten or altered after the observation.</dd>
+      </dl>
+
+      <h3>Anchor hashes</h3>
+      <dl class="legend">
+        <dt><span class="badge hash-verified">verified against observation inputs</span></dt><dd>This SHA-256 is the hash of a file passed to drakkar in the anchor's observation, taken by the server when it recorded the call: the anchor is tied to that file. It is listed in the anchor's hashes_verified.</dd>
+        <dt><span class="badge hash-unverifiable">not verifiable (inside the APK)</span></dt><dd>This SHA-256 names a DEX or ELF entry inside the APK. Only the APK was passed to drakkar and hashed, so the entry's hash is as declared by the claim.</dd>
+      </dl>
+
+      <h3>Origin</h3>
+      <dl class="legend">
+        <dt>app</dt><dd>The anchored code or resource belongs to the application itself.</dd>
+        <dt>third_party</dt><dd>It belongs to an embedded library or SDK.</dd>
+        <dt>unknown</dt><dd>Not established.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <aside id="detail-pane" aria-label="Details">
+    <h2>Details</h2>
+    <div id="detail"><p class="muted">Click a node.</p></div>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

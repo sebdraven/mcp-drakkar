@@ -7,11 +7,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sebdraven/mcp-drakkar/internal/drakkar"
 	"github.com/sebdraven/mcp-drakkar/internal/mcptools"
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
 	"github.com/sebdraven/mcp-drakkar/internal/service"
 	"github.com/sebdraven/mcp-drakkar/internal/version"
 )
@@ -44,6 +48,20 @@ func main() {
 		log.Printf("drakkar is not callable, so every analysis tool will refuse: %v", err)
 	} else {
 		log.Printf("drakkar: %s", path)
+	}
+
+	// Opt-in, and never fatal: without a usable Muninn database the server
+	// runs exactly as it does with none, and the trace_* tools say Muninn is off.
+	if path := strings.TrimSpace(os.Getenv(muninn.EnvVar)); path != "" {
+		if !filepath.IsAbs(path) {
+			log.Printf("%s=%q is not an absolute path; Muninn, the reasoning record, stays disabled", muninn.EnvVar, path)
+		} else if store, err := muninn.Open(path); err != nil {
+			log.Printf("Muninn, the reasoning record, stays disabled: %v", err)
+		} else {
+			defer store.Close()
+			svc.UseMuninn(store)
+			log.Printf("Muninn, the reasoning record: %s", store.Path())
+		}
 	}
 
 	server := mcp.NewServer(&mcp.Implementation{

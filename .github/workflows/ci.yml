@@ -83,8 +83,13 @@ jobs:
 
       - run: go build -trimpath -o bin/mcp-drakkar ./cmd/mcp-drakkar
 
+      - run: go build -trimpath -o bin/drakkar-muninn ./cmd/drakkar-muninn
+
       - name: version reports itself
         run: ./bin/mcp-drakkar -version
+
+      - name: drakkar-muninn version reports itself
+        run: ./bin/drakkar-muninn -version
 
   # Static analysis of the workflows themselves. A pipeline is an execution
   # environment with a token attached, so it gets the same scrutiny as the code.

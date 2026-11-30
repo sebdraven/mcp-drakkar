@@ -29,6 +29,7 @@ hand and pasting the output into a conversation:
 - [Background jobs](#background-jobs)
 - [Reading a sample through its bundle](#reading-a-sample-through-its-bundle)
 - [Native code](#native-code)
+- [Muninn, the reasoning record](#muninn-the-reasoning-record)
 - [Design rules](#design-rules)
 - [What is deliberately not exposed](#what-is-deliberately-not-exposed)
 - [Layout and tests](#layout-and-tests)
@@ -39,8 +40,11 @@ hand and pasting the output into a conversation:
 Each [release](https://github.com/sebdraven/mcp-drakkar/releases) carries one
 bare binary per target — `mcp-drakkar-darwin-arm64`, `mcp-drakkar-linux-amd64`,
 `mcp-drakkar-linux-arm64` — with nothing to unpack, each next to a
-`checksums-<target>.txt` holding its whole SHA-256. Put it anywhere and declare
-it to the MCP client:
+`checksums-<target>.txt` holding its whole SHA-256. The same release carries
+`drakkar-muninn-<target>`, the read-only viewer of
+[Muninn, the reasoning record](#muninn-the-reasoning-record), hashed in the
+same checksums file. Put `mcp-drakkar` anywhere and declare it to the MCP
+client:
 
 ```json
 {
@@ -105,6 +109,7 @@ Optional environment variables:
 | `DRAKKAR_TIMEOUT_MATRIX` | `1h` | `drakkar_diff_matrix` |
 | `DRAKKAR_TIMEOUT_BULK` | `1h` | a whole `directory`, and `drakkar_bundle` |
 | `DRAKKAR_MAX_JOBS` | `2` | background jobs running at once |
+| `DRAKKAR_MUNINN_DB` | unset | absolute path of the SQLite file of [Muninn, the reasoning record](#muninn-the-reasoning-record); unset, Muninn is off |
 
 Timeouts are Go durations (`90s`, `45m`); a call can override its own with
 `timeout_seconds`, and `drakkar_version` shows the ones in force. An unreadable
@@ -228,6 +233,7 @@ Every tool that runs Drakkar returns the same envelope:
 | `rows` | for TSV-only modes: the header as read, a declared preview, and the count of malformed lines |
 | `report_path` | the complete report on disk |
 | `notes` | anything that changes how the numbers should be read |
+| `observation_id` | only when [Muninn, the reasoning record](#muninn-the-reasoning-record), recorded the call: the id a claim cites |
 
 The split is the volume strategy, and it follows the shape of Drakkar's own
 reports: a head of scalars — the Jaccard, the counters, the threshold actually
@@ -1141,6 +1147,231 @@ every field: what `heuristic` means, the values of `layout_source`, the keys of
 `witness_not_found`, `witnesses_not_all_found`, `witnesses_outside_data_image`,
 `no_layout_explains_witnesses`, `ambiguous_layout`, `not_run`).
 
+## Muninn, the reasoning record
+
+An analysis through this server is a chain: Drakkar calls, then statements
+drawn from what they returned, then statements drawn from those. Muninn
+records that chain so that it can be checked afterwards. Each Drakkar
+call becomes an **observation**, recorded by the server itself — the model can
+neither create nor alter one. The model records its **claims** through the
+`trace_*` tools, and every claim has to cite the observations, or the earlier
+claims, it rests on.
+
+Drakkar is the only source of observations. Nothing here integrates jadx,
+Ghidra or any other tool; the [annotations export](docs/annotations-format.md)
+is how other tools read the result.
+
+### Two binaries, one writer
+
+| Binary | Role | Opens the database |
+|---|---|---|
+| `mcp-drakkar` | the only writer: records observations, takes claims through `trace_*` | read-write, WAL mode; no HTTP server |
+| `drakkar-muninn` | the only reader: web UI, JSON API, exports | read-only (`file:<path>?mode=ro`); never writes |
+
+Both use SQLite through a pure-Go driver (`modernc.org/sqlite`), so the release
+binaries stay `CGO_ENABLED=0`. Both set a busy timeout, and `drakkar-muninn`
+can read while `mcp-drakkar` is writing. A read-only open of a WAL database
+needs the `-wal` and `-shm` files next to it, or a directory where SQLite can
+create them.
+
+### Turning it on
+
+Muninn is opt-in. Set `DRAKKAR_MUNINN_DB` in `mcp-drakkar`'s environment to
+the absolute path of a SQLite file; it is created if absent.
+
+```json
+{
+  "mcpServers": {
+    "drakkar": {
+      "command": "mcp-drakkar",
+      "env": { "DRAKKAR_MUNINN_DB": "/Users/me/analyses/muninn.db" }
+    }
+  }
+}
+```
+
+Unset, nothing changes: no file is opened, no envelope gains a field, and every
+`trace_*` tool answers that Muninn is disabled and how to enable it. A
+relative path, or a file that cannot be opened, is logged on stderr and leaves
+Muninn off; the server still starts. A Muninn database whose schema version this
+build does not know is refused, by both binaries.
+
+Then serve it:
+
+```sh
+drakkar-muninn -db /Users/me/analyses/muninn.db      # or DRAKKAR_MUNINN_DB
+# http://127.0.0.1:8765/
+```
+
+| Flag | Default | |
+|---|---|---|
+| `-db` | `$DRAKKAR_MUNINN_DB` | absolute path of the Muninn database |
+| `-addr` | `127.0.0.1:8765` | where to listen; anything but `127.0.0.1`, `::1` or `localhost` is refused at startup |
+| `-version` | | prints name, version, commit, target and Go, like `mcp-drakkar -version` |
+
+The API has no authentication, which is why it only listens on loopback, and
+it refuses requests whose `Host` is not a loopback name, so a web page elsewhere
+cannot reach it through DNS rebinding.
+
+### Data model
+
+| Table | Holds | Written by |
+|---|---|---|
+| `sessions` | `id`, `title`, `created_at`, `closed_at`; one active at a time | `trace_session_start`, `trace_session_close` |
+| `observations` | one Drakkar call: `tool`, `job_id`, exact `argv`, `drakkar_version`, `server_version`, `exit_code`, `complete`, `timed_out`, `cancelled`, `out_dir`, `report_path`, `envelope_sha256`, `report_sha256` | the server, after `envelope.json` is written |
+| `observation_inputs` | `path` and `sha256` of each argv element that names an existing regular file outside `out_dir` | the server |
+| `claims` | `text`, `kind`, optional `confidence` | `trace_claim`, `trace_retract` |
+| `claim_supports` | claim → observation | `trace_claim` |
+| `claim_derivations` | claim → earlier claim | `trace_claim`, `trace_retract` |
+| `anchors` | where in a sample a claim points, read from a named observation | `trace_claim` |
+| `triples` | `subject`, `predicate`, `object` summarising a claim | `trace_claim` |
+| `schema_version` | the schema version; an unknown one is refused | the server, once |
+
+Every id is a UUID v4. Every hash is a whole SHA-256, computed by streaming the
+file. Observations, claims, citations, anchors and triples are never updated or
+deleted — SQLite triggers refuse it — and a session can only be closed, once.
+
+An observation is recorded only while a session is active; a call made with no
+session active is not recorded, and says nothing about it. Its inputs are the
+argv elements, or the values of `--flag=value` elements, that are absolute paths
+to existing regular files outside the call's `out_dir`; `argv[0]`, the engine,
+is identified by `drakkar_version` instead. `envelope.json` is hashed as
+written, before `observation_id` is added to the answer, so the file on disk
+never carries the id. A Muninn failure never fails the call: it adds a note to
+the envelope, and the call has no `observation_id`. For a background job,
+`observation_id` appears in `drakkar_job_status` once the job has ended.
+
+Claim kinds and what each must cite:
+
+| `kind` | Must cite |
+|---|---|
+| `fact` | at least one observation in `supports` |
+| `inference` | at least one observation or claim |
+| `conclusion` | at least one observation or claim |
+| `hypothesis` | nothing |
+| `retraction` | exactly one claim in `derives_from`: the one it withdraws; no anchor |
+
+A claim is refused, with every violation listed and nothing stored, when no
+session is active; when a cited id does not exist or belongs to another session;
+when an id is cited twice; when its kind's rule above is broken; or when an
+anchor breaks its schema, names an observation that is unknown or from another
+session, or names a sample that is not a file input of that observation (see
+Anchor hashes below). A claim can only cite claims that already exist, so the graph is
+acyclic by construction.
+
+Anchors, each with the `observation_id` it was read from and an `origin` of
+`app`, `third_party` or `unknown`:
+
+| `kind` | Fields |
+|---|---|
+| `java` | `apk_sha256` (absent only for a raw DEX), `dex`, `dex_sha256`, `class` (the descriptor read in the DEX, `Lcom/x/Y;`), `method` (name and descriptor, `a(Ljava/lang/String;)V`), optional `offset`. Never a deobfuscated or renamed name. |
+| `native` | `apk_sha256` (absent only for a raw ELF), `elf`, `elf_sha256`, `arch`, `address` (hex virtual address as Drakkar reports it, load base 0, never rebased), optional `function` |
+| `resource` | `apk_sha256`, `entry` |
+
+**Anchor hashes.** The server hashes every file passed to drakkar when it records
+an observation (`inputs`). An anchor's outer hash — `apk_sha256` when it is
+given, otherwise `dex_sha256` of a raw DEX or `elf_sha256` of a raw ELF — must be
+one of the input hashes of the observation it names; otherwise the claim is
+refused, and the violation gives the field, its value, the observation and every
+input hash. An observation with no hashed file input — a call on a directory, or
+with no file in its argv — cannot carry an anchor: cite an observation of a
+single sample. The hash of a DEX or ELF inside an APK cannot be checked this way,
+since only the APK was hashed; it is kept as declared. Every anchor read back
+carries `hashes_verified`, computed on reading and never stored: the names of its
+`apk_sha256`, `dex_sha256` and `elf_sha256` fields whose value is an input hash of
+its observation — the outer hash, plus an inner one only if that file happened
+to be an input too.
+
+A claim is never edited. `trace_retract` records a claim of kind `retraction`
+whose text is the reason; the withdrawn claim takes the status `retracted` in
+the UI and both exports. A retraction cannot be retracted, and a claim is
+retracted at most once.
+
+### Tools
+
+| Tool | |
+|---|---|
+| `trace_session_start {title}` | opens a session and makes it active, closing the one before |
+| `trace_session_close {}` | closes the active session |
+| `trace_claim {text, kind, confidence?, supports[], derives_from[], anchors[], triples[]}` | records a claim, or refuses it with every violation |
+| `trace_retract {claim_id, reason}` | records the retraction of a claim |
+| `trace_export {session_id?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
+| `trace_export_annotations {session_id?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
+
+`session_id` omitted means the active session.
+
+### Command line and HTTP
+
+```sh
+drakkar-muninn sessions    -db /abs/muninn.db
+drakkar-muninn export      -db /abs/muninn.db -session <id> [-o export.json]
+drakkar-muninn annotations -db /abs/muninn.db -session <id> [-o annotations.json]
+```
+
+These run without starting the server, print to stdout unless `-o` is given,
+and use the same export code as the `trace_*` tools.
+
+| Route | |
+|---|---|
+| `GET /api/sessions` | every session with its counts |
+| `GET /api/sessions/{id}/graph` | `observations`, `claims`, `edges` (`from`, `to`, `type`: `supports`, `derives` or `retracts`), `anchors`, `triples` |
+| `GET /api/sessions/{id}/export` | the full export |
+| `GET /api/sessions/{id}/annotations` | the annotations export |
+| `GET /api/observations/{id}` | the observation and its `envelope.json`, read from `out_dir`, with `integrity`: `ok`, `missing` (the file is gone) or `mismatch` (its SHA-256 is no longer the recorded one) |
+
+JSON only, errors as `{"error": "…"}`, and no route writes. `/` serves the UI,
+embedded in the binary with no external resource: the session list, the claim
+graph in layers (observations at the bottom, claims above by depth, conclusions
+on top), the details of a claim or observation on click, a filterable table of
+triples, and a legend of every kind, edge, status, integrity and origin value.
+It refreshes on its button, never by polling.
+
+### Exports
+
+- **Full export**, `drakkar-muninn-export` version 1, for a verifying agent:
+  `session`, `generator`, `observations` with their `inputs`, `claims` with
+  `supports`, `derives_from` and `status`, `anchors` with `hashes_verified`,
+  `triples`. Each list is ordered by `created_at`, then `id`.
+- **Annotations export**, `drakkar-muninn-annotations` version 1, for plugins of
+  third-party tools: deduplicated `targets` and one annotation per (claim,
+  anchor), leaving out retractions and claims without anchor. Every field, the
+  address rebasing rule, Java matching and the `retracted` status are defined
+  in [docs/annotations-format.md](docs/annotations-format.md).
+
+Both carry the same `generator`:
+
+```json
+"generator": {
+  "server_versions": ["0.17.6"],
+  "drakkar_versions": ["drakkar 0.9.0"],
+  "exported_by": { "name": "drakkar-muninn", "version": "0.17.6" }
+}
+```
+
+`server_versions` and `drakkar_versions` are the distinct mcp-drakkar and
+Drakkar versions that recorded the session's observations, sorted, `[]` when
+there is none. `exported_by` is the program that wrote the document —
+`mcp-drakkar` for `trace_export` and `trace_export_annotations`,
+`drakkar-muninn` for its command line and API — with its version, which may
+differ from the versions that recorded the session.
+
+### What it proves, and what it does not
+
+Muninn proves provenance: every claim it holds is tied to identified Drakkar
+outputs — which tool, the exact argv, the Drakkar and server versions, the
+SHA-256 of each input file, of `envelope.json` and of the report — so each
+observation can be replayed and its output compared, and each claim followed
+back to them. It shows when an envelope has changed or disappeared since. An
+anchor is tied to the file actually passed to drakkar in the observation it
+names — its outer hash is one the server took of that call's inputs — not only
+to the observation.
+
+It does not prove that an interpretation is right. A claim citing an observation
+says the claim rests on it, not that the observation supports it; Muninn
+does not check that a cited output contains an anchored location, nor the hash
+of a DEX or ELF inside an APK, nor that an inference follows. That is the verifier's job, and the full export is what it
+reads.
+
 ## Design rules
 
 - **Typed paths, never a command string.** `exec.Command` with separate
@@ -1218,11 +1449,17 @@ downloads it.
 
 ```
 cmd/mcp-drakkar/      the -version flag, startup diagnostics, stdio transport
+cmd/drakkar-muninn/   the read-only viewer of Muninn, the reasoning record: UI
+                      and API on loopback, exports
 internal/drakkar/     the flag whitelist, the argv builder, the runner, the stderr
                       marker parser, the TSV parsers
 internal/service/     one mode to one answer: output directory, head/tail split,
-                      declared truncation, background jobs, report writing
-internal/mcptools/    the 38 tools, their descriptions and the server instructions
+                      declared truncation, background jobs, report writing,
+                      Muninn observations
+internal/mcptools/    the tools, their descriptions and the server instructions;
+                      trace.go holds the trace_* tools
+internal/muninn/      Muninn: SQLite schema, validation, reads, exports; ui/ is
+                      the embedded web page
 internal/version/     what the server declares about itself
 ```
 
@@ -1257,7 +1494,9 @@ source rather than injected at link time: a version that only ever comes from
 `DrakkarTested` is a constant too, and the target and Go version come from the
 runtime, so the release workflow never restates a value that lives in the code.
 
-One leg per target builds and uploads its own binary and checksum;
+One leg per target builds and uploads its own binaries, `mcp-drakkar` and
+`drakkar-muninn`, both `CGO_ENABLED=0` with the same ldflags, and one checksums
+file with a line per binary;
 `darwin/arm64` is built natively rather than cross-compiled. No Docker, no
 published `go install` path.
 

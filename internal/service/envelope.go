@@ -17,6 +17,10 @@ type Envelope struct {
 	ReportPath string   `json:"report_path,omitempty"`
 	Written    []string `json:"written,omitempty"`
 	Notes      []string `json:"notes,omitempty"`
+
+	// ObservationID is set after envelope.json is written, so that file never
+	// carries it: its hash is what Muninn recorded.
+	ObservationID string `json:"observation_id,omitempty"`
 }
 
 type Meta struct {

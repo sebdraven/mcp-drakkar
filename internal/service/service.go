@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/sebdraven/mcp-drakkar/internal/drakkar"
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
 	"github.com/sebdraven/mcp-drakkar/internal/version"
 )
 
@@ -76,6 +77,9 @@ type Service struct {
 	timeouts Timeouts
 	jobs     *jobs
 
+	// nil when Muninn is off.
+	muninn *muninn.Store
+
 	mu      sync.Mutex
 	version string
 }
@@ -84,6 +88,13 @@ type Service struct {
 func New(t Timeouts) *Service {
 	return &Service{timeouts: t, jobs: newJobs(intEnv("DRAKKAR_MAX_JOBS", defaultMaxJobs))}
 }
+
+// UseMuninn records every call that writes envelope.json as an observation in
+// l. Set it before serving; nil leaves Muninn off.
+func (s *Service) UseMuninn(l *muninn.Store) { s.muninn = l }
+
+// Muninn is nil when Muninn is off.
+func (s *Service) Muninn() *muninn.Store { return s.muninn }
 
 // timeout picks the class timeout unless the caller overrode it.
 func (s *Service) timeout(class time.Duration, override *int) time.Duration {

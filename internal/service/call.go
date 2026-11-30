@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+
+	"github.com/sebdraven/mcp-drakkar/internal/muninn"
 )
 
 // envelopeFile is the on-disk record of a call: the whole envelope, tails
 // included, written once drakkar has run, whether or not the answer ever
-// reaches the client.
-const envelopeFile = "envelope.json"
+// reaches the client. Muninn reads it back under the same name.
+const envelopeFile = muninn.EnvelopeFile
 
 // Call says how to run one tool call. Tool names it in job records; with
 // Background the call is detached from the request and OutDir is required.
@@ -27,6 +30,9 @@ type call struct {
 	dir    string
 	env    *Envelope
 	onArgv func([]string)
+
+	// written is the envelope that went into envelope.json, nil if none did.
+	written *Envelope
 }
 
 type callKey struct{}
@@ -67,6 +73,18 @@ func (s *Service) Do(ctx context.Context, c Call, fn func(context.Context) (*Env
 	if werr := rec.record(env, err); werr != nil && env != nil {
 		env.note(werr.Error())
 	}
+	id, lerr := s.observe(ctx, rec, c.Tool, "")
+	switch {
+	case lerr != nil && env != nil:
+		env.note(muninnNote(lerr))
+	case lerr != nil:
+		log.Printf("%s: %s", c.Tool, muninnNote(lerr))
+	case id != "" && env != nil:
+		env.ObservationID = id
+	case id != "" && err != nil:
+		// The client sees only the error, which then has to carry the id.
+		err = fmt.Errorf("%w (this call is recorded in Muninn, the reasoning record, as observation_id %s)", err, id)
+	}
 	return env, err
 }
 
@@ -89,6 +107,7 @@ func (c *call) record(env *Envelope, err error) error {
 	if err := writeJSONAtomic(filepath.Join(c.dir, envelopeFile), env); err != nil {
 		return fmt.Errorf("the on-disk record of this call could not be written: %v", err)
 	}
+	c.written = env
 	return nil
 }
 
