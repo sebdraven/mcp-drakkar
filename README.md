@@ -66,21 +66,21 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.18.0
+mcp-drakkar 0.19.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.9.0 (ad1d0355f3abfe0f6c9394a771695fc0ae5fde9d, local source build with callgraph)
+drakkar tested: 0.10.0 (local build, sha256 4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b; build commit unverified)
 ```
 
-`drakkar tested` identifies the exact Drakkar source used for compatibility
+`drakkar tested` identifies the exact Drakkar binary used for compatibility
 validation. The current surface is checked against a local source build of
-0.9.0 at the commit above, including the callgraph flags, stack-reload aliases
-in native slices and the refined fragment rules in async graphs. This is not
-the official v0.9.0 release: that release predates the callgraph mode.
-The build was produced with `cargo build --locked --release` from a clean
-`feat/callgraph-slice` checkout; its macOS ARM64 SHA-256 is
-`be6532cb0cbc68c83aeda4617ec5af2eabc87f36c31154943b23d67316f63f61`.
+0.10.0, including the callgraph flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. Its build
+commit is unverified; it is not claimed to be the official v0.10.0 artefact.
+Its macOS ARM64 SHA-256 is
+`4e51e889d2634172b71fe361b866e497c714e08d40faf34d372f9d86d5bffe3b`.
+Drakkar 0.11.0 is planned, not yet validated by these checks.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
@@ -457,6 +457,17 @@ call made with that anchor's `class` and `method`: the observation that shows
 the method's call graph. The anchor's outer hash is checked against the file
 passed in `path`, as for any other observation.
 
+Each node, in `nodes` and in `target.nodes`, carries `dex` and `dex_sha256` (the
+DEX entry it was read from, and its whole SHA-256), `shadowed_in` when other DEX
+also define its class, and `descriptor_form`: `full` when `descriptor` is the
+complete DEX descriptor — whenever it is unambiguous — or `shorty`. Edge
+signatures are the node signatures. A node defined in the DEX thus gives a java
+anchor directly: `class`, `method` as name plus descriptor when
+`descriptor_form` is `full`, `dex` and `dex_sha256`. A `shorty` descriptor is
+not an anchor descriptor: `drakkar_disasm` gives the full one on its method
+line, under a class header ending in `[<dex>]`, and its output opens with one
+`; dex <name> <sha256>` line per DEX. Neither hash is ever guessed.
+
 `target` comes back whole in the head, `target.nodes` and
 `target.defined_descriptors` included. `overloads_merged` is always true:
 Drakkar keys nodes on `class->name`, so every overload of a name is one node,
@@ -472,7 +483,9 @@ two or more `target.defined_descriptors` (the overloads mixed in one node),
 `descriptor_matches` false (the descriptor given is not the one the node
 carries, that of the method's first appearance in the graph — which does not
 mean the overload is absent; `target.defined_descriptors` says whether it is
-defined).
+defined), a target node whose `descriptor_form` is `shorty` or whose class is
+`shadowed_in` other DEX, `shorty` nodes among those returned, and a Drakkar
+that predates the `dex` fields.
 
 `drakkar_legend` with topic `callgraph` prints Drakkar's own definition of every
 field and of the limits: overloads are merged, and virtual dispatch, reflection
@@ -1394,7 +1407,25 @@ embedded in the binary with no external resource: the session list, the claim
 graph in layers (observations at the bottom, claims above by depth, conclusions
 on top), the details of a claim or observation on click, a filterable table of
 triples, and a legend of every kind, edge, status, integrity and origin value.
-It refreshes on its button, never by polling.
+
+The UI only ever sends `GET` requests, to the routes above; the API has no
+WebSocket or server-sent events. It refreshes in two ways:
+
+- **Live**, the header switch, on by default; its state is remembered by the
+  browser. Every 2 s, while the tab is visible, the page asks
+  `GET /api/sessions`. It redraws the session list only when an `id`, a count
+  or `closed_at` changed, and reloads the selected session's graph only when
+  that session's counts changed. The selected session, tab, triple filter,
+  selected node and its details, and the scroll positions of the graph and the
+  table are kept. New claims and observations are highlighted for about 3 s.
+  The header shows `Live · updated hh:mm:ss`; on an error the message goes to
+  the status line and the page retries after 4, 8, 16 then 30 s at most.
+- **Refresh**, the button, which reloads everything once, Live or not.
+
+The session list can be resized by its handle and the Details pane folded; both
+are remembered by the browser too. The graph zooms with the wheel and pans by
+dragging; Recenter fits it back. An id or hash is shortened on screen only:
+its Copy button always copies it whole.
 
 ### Exports
 
@@ -1539,8 +1570,8 @@ against a stub `drakkar` script, the output directory on a temporary directory,
 and the tool registration over an in-memory MCP transport. So CI needs no Rust
 toolchain, no samples, and no macOS.
 
-For opt-in compatibility checks, first build the Drakkar revision identified
-by `drakkar tested` above (the official v0.9.0 lacks callgraph), then run:
+For opt-in compatibility checks, use the Drakkar binary identified
+by `drakkar tested` above, then run:
 
 ```sh
 DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./internal/service -run TestCompatibility -v -count=1

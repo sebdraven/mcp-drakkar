@@ -3,24 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Drakkar Muninn</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>Muninn, the reasoning record</h1>
-  <button id="refresh" type="button">Refresh</button>
   <span id="status" role="status"></span>
+  <div class="header-tools">
+    <label class="live-toggle" title="Poll GET /api/sessions every 2 s while this tab is visible">
+      <input id="live" type="checkbox" checked> Live
+    </label>
+    <span id="live-state" class="small muted"></span>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="toggle-detail" type="button" aria-controls="detail-pane" aria-pressed="true">Details</button>
+  </div>
 </header>
-<main>
+<main id="layout">
   <nav id="sessions-pane" aria-label="Sessions">
     <h2>Sessions</h2>
     <ul id="sessions"></ul>
   </nav>
 
+  <div id="resizer" role="separator" aria-orientation="vertical" aria-controls="sessions-pane" aria-label="Resize the session list" tabindex="0"></div>
+
   <section id="session-pane">
-    <h2 id="session-title">No session selected</h2>
-    <p id="session-meta" class="mono muted"></p>
+    <div class="session-head">
+      <h2 id="session-title">No session selected</h2>
+      <div id="session-meta" class="session-meta"></div>
+    </div>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="graph" aria-selected="true">Graph</button>
       <button type="button" role="tab" data-tab="triples" aria-selected="false">Triples</button>
@@ -28,15 +40,28 @@
     </div>
 
     <div id="tab-graph" class="tab" role="tabpanel">
-      <div id="graph-wrap"><svg id="graph" xmlns="http://www.w3.org/2000/svg" width="0" height="0"></svg></div>
+      <div class="toolbar">
+        <button id="fit" type="button">Recenter</button>
+        <span class="small muted">Wheel to zoom, drag to pan.</span>
+      </div>
+      <div id="graph-wrap">
+        <svg id="graph" xmlns="http://www.w3.org/2000/svg"></svg>
+        <p id="graph-empty" class="muted" hidden>Nothing to draw.</p>
+      </div>
     </div>
 
     <div id="tab-triples" class="tab" role="tabpanel" hidden>
-      <input id="triple-filter" type="search" placeholder="Filter subject, predicate or object" autocomplete="off">
-      <table id="triples">
-        <thead><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Claim</th></tr></thead>
-        <tbody></tbody>
-      </table>
+      <div class="toolbar">
+        <input id="triple-filter" type="search" placeholder="Filter subject, predicate or object" autocomplete="off">
+        <span id="triples-count" class="small muted"></span>
+      </div>
+      <div id="triples-scroll" class="table-scroll">
+        <table id="triples">
+          <colgroup><col class="c-subject"><col class="c-predicate"><col class="c-object"><col class="c-claim"></colgroup>
+          <thead><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Claim</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </div>
 
     <div id="tab-legend" class="tab" role="tabpanel" hidden>
@@ -70,7 +95,7 @@
       <h3>Status</h3>
       <dl class="legend">
         <dt>active</dt><dd>The claim stands.</dd>
-        <dt class="struck">retracted</dt><dd>A later retraction withdrew it. It stays in Muninn and in the exports, struck through here.</dd>
+        <dt class="struck">retracted</dt><dd>A later retraction withdrew it. It stays in Muninn and in the exports, struck through and faded here.</dd>
       </dl>
 
       <h3>Integrity</h3>
@@ -92,6 +117,9 @@
         <dt>third_party</dt><dd>It belongs to an embedded library or SDK.</dd>
         <dt>unknown</dt><dd>Not established.</dd>
       </dl>
+
+      <h3>Live</h3>
+      <p>With Live on, the page asks GET /api/sessions every 2 s while the tab is visible, and reloads the selected session's graph only when its counts change. New claims and observations are highlighted for a few seconds. The page only ever sends GET requests.</p>
     </div>
   </section>
 

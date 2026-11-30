@@ -245,6 +245,8 @@ func Register(s *mcp.Server, svc *service.Service) {
 		Name: "drakkar_disasm",
 		Description: "Disassemble the classes whose Dalvik descriptor matches a pattern, with indexed operands resolved to plain strings, types, methods and fields. " +
 			"This is the complement to drakkar_diff_dex, which is blind to operands. It is not a decompiler: no control flow is reconstructed and no types are inferred. " +
+			"The output opens with one line `; dex <name> <sha256>` per DEX read: the entry name, for example classes2.dex, and its whole SHA-256. Each class header ends with `[<dex>]`, the DEX that class was read from. " +
+			"Each method line carries the name and the full DEX descriptor, for example a(Ljava/lang/String;)V: that is the method field of a Muninn java anchor, the class header gives its class, and the `; dex` line named by `[<dex>]` gives its dex and dex_sha256. " +
 			"Text output, one sample at a time, meant to be read and diffed as it stands." +
 			backgroundSentence,
 	}, r.disasm)
@@ -330,6 +332,8 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"class and method take the same values as the class and method fields of a Muninn java anchor (class Lcom/x/Y;, method a(Ljava/lang/String;)V, or the name alone), so a claim anchored on a method can cite this call's observation_id as the evidence of its call graph. " +
 			"depth, direction (callers, callees or both) and max_nodes are omitted unless set, so that Drakkar's default applies. " +
 			"The head is mode, input, query, target whole (target.nodes and target.defined_descriptors included), roots without its paths, counts, truncated and frontier_remaining; nodes, edges and roots.paths are tails cut at max_rows, with exact totals. " +
+			"Each node, in nodes and in target.nodes, carries dex and dex_sha256 (the DEX entry it was read from and that entry's whole SHA-256), shadowed_in when other DEX also define its class, and descriptor_form: full when descriptor is the complete DEX descriptor, shorty when it is not; the descriptor is full whenever it is unambiguous, and edge signatures are the node signatures. " +
+			"A node defined in the DEX therefore gives a java anchor directly: class, method as name plus descriptor when descriptor_form is full, dex and dex_sha256. A shorty descriptor is not an anchor descriptor: read the method line of that class with drakkar_disasm. " +
 			"Limits, as Drakkar's legend states them: the overloads of a name are always merged into one node (overloads_merged is always true), so giving the descriptor does not separate them, and target.defined_descriptors lists the overloads actually defined in the DEX; virtual dispatch, reflection and calls through native code are not followed, so a missing edge is not a proof that the call never happens. " +
 			"Read drakkar_legend with topic callgraph before interpreting the slice. A refusal from Drakkar comes back verbatim in the notes." +
 			backgroundSentence,

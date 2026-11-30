@@ -17,7 +17,8 @@ import (
 var callgraphClassRe = regexp.MustCompile(`^L[^;\s()\[]+;$`)
 
 // callgraphInline stays in the head: target.nodes holds at most one node,
-// target.defined_descriptors the overloads of one name.
+// target.defined_descriptors the overloads of one name. Node objects pass
+// whole, dex, dex_sha256, shadowed_in and descriptor_form included.
 var callgraphInline = []string{"target.nodes", "target.defined_descriptors"}
 
 // CallgraphInput drives --callgraph. Class and method take the values of the
@@ -135,6 +136,57 @@ func noteCallgraph(env *Envelope) {
 	}
 	if target["descriptor_matches"] == false {
 		env.note("descriptor_matches is false: the descriptor given is not the one the node carries, which is the descriptor of the method's first appearance in the graph; this does NOT mean the overload is absent, target.defined_descriptors says whether it is defined in the DEX")
+	}
+	nodes, _ := target["nodes"].([]any)
+	for _, v := range nodes {
+		if n, ok := v.(map[string]any); ok {
+			noteCallgraphAnchor(env, n)
+		}
+	}
+	noteCallgraphShorty(env)
+}
+
+// noteCallgraphAnchor says what the target node gives a java anchor.
+func noteCallgraphAnchor(env *Envelope, n map[string]any) {
+	sig := n["signature"]
+	if _, ok := n["descriptor_form"]; !ok {
+		env.note(fmt.Sprintf("target node %v has no descriptor_form, dex or dex_sha256: this drakkar predates them; read dex and dex_sha256 of a java anchor in the `; dex` lines of drakkar_disasm, and its method on drakkar_disasm's method line, never guess them", sig))
+		return
+	}
+	if n["descriptor_form"] == "shorty" {
+		env.note(fmt.Sprintf("target node %v has descriptor_form shorty: its descriptor is not the DEX descriptor, so it is not the method of a java anchor; read the method line of %v with drakkar_disasm", sig, n["class"]))
+	}
+	if list, _ := n["shadowed_in"].([]any); len(list) > 0 {
+		names := make([]string, 0, len(list))
+		for _, v := range list {
+			if d, ok := v.(map[string]any); ok {
+				names = append(names, fmt.Sprint(d["dex"]))
+			}
+		}
+		env.note(fmt.Sprintf("class %v is also defined in %s (shadowed_in): the node was read from %v, which is the dex, with its dex_sha256, that a java anchor on it names", n["class"], strings.Join(names, ", "), n["dex"]))
+	}
+}
+
+// noteCallgraphShorty counts the shorty descriptors among the defined nodes
+// returned; an external node is always shorty, so it is not counted.
+func noteCallgraphShorty(env *Envelope) {
+	tail, ok := env.Tails["nodes"]
+	if !ok {
+		return
+	}
+	defined, shorty := 0, 0
+	for _, v := range tail.Items {
+		n, ok := v.(map[string]any)
+		if !ok || n["external"] != false {
+			continue
+		}
+		defined++
+		if n["descriptor_form"] == "shorty" {
+			shorty++
+		}
+	}
+	if shorty > 0 {
+		env.note(fmt.Sprintf("%d of the %d defined nodes returned have descriptor_form shorty: their descriptor is not an anchor's method; drakkar_disasm gives the full one", shorty, defined))
 	}
 }
 
