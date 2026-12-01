@@ -32,6 +32,12 @@ type Session struct {
 	Title     string `json:"title"`
 	CreatedAt string `json:"created_at"`
 	ClosedAt  string `json:"closed_at,omitempty"`
+
+	// OwnerLabel names the server process that holds the session, for display.
+	OwnerLabel string `json:"owner_label,omitempty"`
+
+	// owner is the token that lets a process write; it never leaves the store.
+	owner string
 }
 
 type Counts struct {
