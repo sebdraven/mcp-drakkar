@@ -1131,10 +1131,11 @@ drakkar_native_slice {"apk": "/corpus/sample.apk", "out_dir": "/cases/2026-11/sl
         --native-slice-at=0x2f3c0:x0+0x5a9:1,0x2f3d4:x8 --native-slice-depth=2
         --format=json --json-out=/cases/2026-11/slice/report.json
   result.slices[]: elf, fn_start, fn_end, bound, and queries[] reduced to at,
-                   location, complete, steps, sources_total, sources_truncated
+                   location, complete, steps, sources_total, sources_truncated,
+                   state[], sources_state (with state)
   tails.sources:   every source whole (kind, location or value, insn_addr,
-                   call_target, bytes, chain[], aliases[] …), elf, fn_start,
-                   query_at, query_location
+                   call_target, bytes, chain[], aliases[], state_stores[] …),
+                   elf, fn_start, query_at, query_location
   tails.errors
   report_path = /cases/2026-11/slice/report.json
 ```
@@ -1148,10 +1149,13 @@ drakkar_native_slice {"apk": "/corpus/sample.apk", "out_dir": "/cases/2026-11/sl
 | `follow` | `--native-slice-follow`: hex addresses of `bl` (or `b`) followed whatever the depth |
 | `max_steps` | `--native-slice-max-steps`: fixed-point iterations per query |
 | `max_sources` | `--native-slice-max-sources`: sources Drakkar renders per query; `sources_total` stays exact |
+| `state` | `--native-slice-state`: 1 to 4 registers among `x0`..`x7`, joined with commas, whose pointed memory at function entry persists from one call to the next (an async task's state); needs a Drakkar later than 0.12.0; omitted, no option |
 | `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_native_labels`, timeout class included; `max_rows` cuts the `sources` tail |
 
 The server checks the form of `function` and of each query — a hex address, a
 colon, a non-empty location — and leaves the grammar of a location to Drakkar.
+It refuses a `state` register outside `x0`..`x7`, or a fifth distinct one,
+before running Drakkar, citing the element refused.
 The head holds one entry per function, every entry-level field as is, its
 queries without their sources; the `sources` tail every source whole, chain
 included, with the `elf` and `fn_start` of its function and the `at` and
@@ -1165,6 +1169,22 @@ with sources resting on `aliases` or cut at `alias_depth`, with their count over
 the whole report, not only the rows kept by `max_rows`. `drakkar_legend` with
 topic `native` defines every field in its SLICE section.
 
+`state` declares that the memory each listed register points to at function
+entry persists from one call of the function to the next, as the state of an
+async task whose `poll` stores a value and returns, the next call reading it
+back. A zone based on a declared register that reaches the entry keeps its
+`init_mem` source and is also sought from just after each write of the
+function, or of an outlined fragment it calls, that covers it; at most 2 such
+hops per path. Each query in the head carries `state`, the declared registers
+(an empty array without the option), and `sources_state`, the number of
+sources carrying `state_stores`, when Drakkar renders it. A source reached
+through a hop carries `state_stores`, the addresses of the writes taken, as is:
+it holds only if an earlier call of the function executed these writes. A note
+names each query with such sources, with their count over the whole report,
+and another each `unknown` source with `reason` `state_depth`, a third hop not
+taken. The option needs a Drakkar later than 0.12.0: an older one refuses it,
+and its message comes back verbatim in `errors` and in the notes.
+
 Every path of the flow graph is covered, impossible ones included: sources may
 be too many, never too few within the model and the budget, and `complete` says
 whether the budget cut. Different memory bases are assumed disjoint, except that
@@ -1172,13 +1192,19 @@ an 8-byte register reloaded from a stack slot of the function where an 8-byte
 register was spilled, the spill reaching the reload, may hold the spilled value:
 a possibility that adds sources and never removes one. Only the function's own
 stack is tracked, so a write through a pointer computed otherwise (a heap
-structure, a task's state) is not seen, nor a spill made in an outlined
-fragment, in a called function or narrower than 8 bytes. A write made by a
-called function that is not followed comes out as a `call` source, not as a
-value. An unresolved indirect jump cuts the walk on that path, with an `unknown`
-source; an `unknown` source with `reason` `alias_depth` marks a step not taken
-because it would have assumed more than 2 reloads on the path, and carries the
-`aliases` already assumed.
+structure, a task's state not declared in `state`) is not seen, nor a spill
+made in an outlined fragment, in a called function or narrower than 8 bytes. A
+write made by a called function that is not followed comes out as a `call`
+source, not as a value. An unresolved indirect jump cuts the walk on that path,
+with an `unknown` source; an `unknown` source with `reason` `alias_depth` marks
+a step not taken because it would have assumed more than 2 reloads on the path,
+and carries the `aliases` already assumed.
+
+With a Drakkar later than 0.12.0, even without `state`, a `br` whose jump table
+resolves is followed and is no longer an `indirect_branch` source. Outside the
+model even with `state`: a value put in the state by the function that creates
+the task, before the first call, still comes out as `init_mem`, and a `memcpy`
+into the state is not followed.
 
 ### Crossing indirect calls through method tables
 
