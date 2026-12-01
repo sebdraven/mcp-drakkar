@@ -437,7 +437,7 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"No envelope: drakkar_job_status gives that for one job. Jobs from an earlier server process are not listed; their job.json in out_dir is.",
 	}, r.jobList)
 
-	registerTrace(s, svc.Muninn())
+	registerTrace(s, svc)
 }
 
 // run sends every call that invokes drakkar through Service.Do, which writes
