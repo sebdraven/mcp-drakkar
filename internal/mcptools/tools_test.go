@@ -26,6 +26,7 @@ var wantTools = []string{
 	"drakkar_dart_snapshot",
 	"drakkar_dating",
 	"drakkar_decompile",
+	"drakkar_dex_xrefs",
 	"drakkar_diff_dex",
 	"drakkar_diff_explain",
 	"drakkar_diff_matrix",
@@ -49,6 +50,7 @@ var wantTools = []string{
 	"drakkar_native_slice",
 	"drakkar_native_strings",
 	"drakkar_native_symex",
+	"drakkar_native_vcalls",
 	"drakkar_native_vtables",
 	"drakkar_native_words",
 	"drakkar_native_xrefs",
@@ -64,6 +66,7 @@ var wantTools = []string{
 	"trace_export_annotations",
 	"trace_retract",
 	"trace_session_close",
+	"trace_session_resume",
 	"trace_session_start",
 }
 
@@ -268,14 +271,15 @@ func TestLongToolsTakeBackground(t *testing.T) {
 		"drakkar_native_strings", "drakkar_native_symex", "drakkar_native_xrefs",
 		"drakkar_native_words", "drakkar_native_vtables", "drakkar_native_labels",
 		"drakkar_native_find", "drakkar_native_slice", "drakkar_native_async_graph",
-		"drakkar_native_fields", "drakkar_callgraph",
+		"drakkar_native_fields", "drakkar_callgraph", "drakkar_native_vcalls",
+		"drakkar_dex_xrefs",
 	} {
 		tool, ok := got[name]
 		if !ok {
 			t.Errorf("tool %q is missing", name)
 			continue
 		}
-		if (strings.HasPrefix(name, "drakkar_native_") || name == "drakkar_callgraph") && !strings.Contains(Instructions, name) {
+		if (strings.HasPrefix(name, "drakkar_native_") || name == "drakkar_callgraph" || name == "drakkar_dex_xrefs") && !strings.Contains(Instructions, name) {
 			t.Errorf("the instructions do not list %q among the long tools", name)
 		}
 		schema, err := json.Marshal(tool.InputSchema)
