@@ -171,6 +171,12 @@ func init() {
 	known["--callgraph-depth"] = valueFlag
 	known["--callgraph-direction"] = valueFlag
 	known["--callgraph-max-nodes"] = valueFlag
+	// Bytecode references to methods and strings; one option per target.
+	known["--dex-xrefs"] = switchFlag
+	known["--dex-xrefs-method"] = multiFlag
+	known["--dex-xrefs-string"] = multiFlag
+	known["--dex-xrefs-hierarchy"] = switchFlag
+	known["--dex-xrefs-max"] = valueFlag
 
 	// Decompilation and bundle, since 0.2.0
 	known["--decompile"] = optionalMultiFlag
