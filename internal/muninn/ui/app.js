@@ -318,7 +318,7 @@
   // ---- sessions ----
 
   function sessionsSignature(list) {
-    return JSON.stringify(list.map((s) => [s.id, s.counts, s.closed_at || '']));
+    return JSON.stringify(list.map((s) => [s.id, s.counts, s.closed_at || '', s.owner_label || '']));
   }
 
   function countsOf(id) {
@@ -344,6 +344,7 @@
       onclick: () => selectSession(s.id) },
     el('span', { class: 'card-title' }, s.title || '(untitled)'),
     el('span', { class: 'small muted' }, localDate(s.created_at), s.closed_at ? ' → ' + localDate(s.closed_at) : null),
+    s.owner_label ? el('span', { class: 'small muted', title: 'server process holding the session' }, s.owner_label) : null,
     el('span', { class: 'pills' }, ...countPills(s.counts), s.closed_at ? null : el('span', { class: 'pill pill-active' }, 'active')));
     return el('li', { class: 'card' + (current ? ' current' : '') }, main, idRow(s.id, 'session id'));
   }
@@ -363,6 +364,7 @@
     meta.replaceChildren(
       idRow(state.sessionId, 'session id'),
       s ? el('span', { class: 'small muted' }, dateEl(s.created_at), s.closed_at ? ' → ' : ' · active', s.closed_at ? dateEl(s.closed_at) : null) : null,
+      s && s.owner_label ? el('span', { class: 'small muted', title: 'server process holding the session' }, s.owner_label) : null,
       s ? el('span', { class: 'pills' }, ...countPills(s.counts)) : null);
   }
 
