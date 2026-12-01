@@ -13,9 +13,19 @@
   (empty without the option) and `sources_state` when Drakkar renders it; a
   source keeps `state_stores` as is. A note gives, per query, the number of
   sources carrying `state_stores`, and another names each `unknown` source
-  with reason `state_depth`. The option needs a Drakkar later than 0.12.0; an
+  with reason `state_depth`. The option needs Drakkar 0.13.0 or later; an
   older one refuses it, and its message comes back verbatim in `errors` and in
   the notes.
+
+### Compatibility
+
+- Validated against the official Drakkar 0.13.0 macOS ARM64 binary, commit
+  `68582f9478fe76eafe008a76e27c3e282be82969`, SHA-256
+  `1289454b0a6e52e1f4a44b559b764b16cb1bff1a724c1fe41fb9be81c1e1b11d`.
+  Opt-in real tests cover all whitelisted flags, native stack aliases,
+  async-graph fragment edges, an empty-DEX missing callgraph target, and native
+  state writes with their initial source, provenance and depth limit. They do
+  not validate all APK modes or jump-table traversal.
 
 ## [0.21.1]
 

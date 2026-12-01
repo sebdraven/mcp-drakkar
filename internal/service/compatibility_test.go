@@ -87,8 +87,8 @@ func TestCompatibilityNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := env.Result.(map[string]any)["drakkar_version"]; got != "drakkar 0.12.0" {
-		t.Fatalf("expected Drakkar 0.12.0, got %v", got)
+	if got := env.Result.(map[string]any)["drakkar_version"]; got != "drakkar 0.13.0" {
+		t.Fatalf("expected Drakkar 0.13.0, got %v", got)
 	}
 	elf := compatibilityELF(t)
 	check := func(t *testing.T, env *Envelope, err error) {
@@ -149,8 +149,92 @@ func TestCompatibilityNative(t *testing.T) {
 	})
 }
 
+func TestCompatibilityNativeSliceState(t *testing.T) {
+	bin := os.Getenv("DRAKKAR_COMPAT_BIN")
+	if bin == "" {
+		t.Skip("set DRAKKAR_COMPAT_BIN to an absolute Drakkar binary path")
+	}
+	if !filepath.IsAbs(bin) || filepath.Base(bin) != "drakkar" {
+		t.Fatal("DRAKKAR_COMPAT_BIN must be absolute and named drakkar")
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s, base := testService(t)
+	elf := compatibilityELF(t)
+	for _, c := range []struct {
+		name, function, at string
+		state              []string
+		total, stated      int
+	}{
+		{"without state", "*@0x1300", "0x1314:x9", nil, 1, 0},
+		{"state write", "*@0x1300", "0x1314:x9", []string{"x1"}, 2, 1},
+		{"state depth", "*@0x1380", "0x13b4:x9", []string{"x1"}, 4, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			env, err := s.NativeSlice(context.Background(), NativeSliceInput{
+				APK: elf, Function: c.function, At: []string{c.at}, State: c.state,
+				OutDir: filepath.Join(base, c.name),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !env.Drakkar.Complete || env.Tails["errors"].Total != 0 {
+				t.Fatalf("state slice failed: %+v, notes %q, stderr %+v", env.Drakkar, env.Notes, env.Stderr)
+			}
+			heads := env.Result.(map[string]any)["slices"].([]any)
+			if len(heads) != 1 {
+				t.Fatalf("expected one slice: %+v", heads)
+			}
+			query := heads[0].(map[string]any)["queries"].([]any)[0].(map[string]any)
+			state, ok := query["state"].([]any)
+			if !ok || len(state) != len(c.state) || (len(state) > 0 && state[0] != "x1") {
+				t.Fatalf("unexpected state: %+v", query)
+			}
+			if query["complete"] != true || env.Tails["sources"].Total != c.total {
+				t.Fatalf("unexpected query or sources: %+v, %+v", query, env.Tails["sources"])
+			}
+			if len(c.state) == 0 {
+				if _, present := query["sources_state"]; present {
+					t.Fatalf("sources_state without state: %+v", query)
+				}
+			} else if query["sources_state"] != float64(c.stated) {
+				t.Fatalf("unexpected sources_state: %+v", query)
+			}
+			stated, initial, depth := 0, false, false
+			for _, item := range env.Tails["sources"].Items {
+				row := item.(map[string]any)
+				stores, _ := row["state_stores"].([]any)
+				if len(stores) > 0 {
+					stated++
+				}
+				if row["kind"] == "init_mem" && row["location"] == "x1+0x88:8" && len(stores) == 0 {
+					initial = true
+				}
+				if c.name == "state write" && row["kind"] == "arg" && row["location"] == "x8" {
+					if len(stores) != 1 || stores[0] != "0x1308" {
+						t.Fatalf("lost state write provenance: %+v", row)
+					}
+				}
+				if row["kind"] == "unknown" && row["reason"] == "state_depth" {
+					depth = row["location"] == "x1+0x98:8" && len(stores) == 2 &&
+						stores[0] == "0x1394" && stores[1] == "0x13a0"
+				}
+			}
+			if !initial || stated != c.stated {
+				t.Fatalf("lost initial or state sources: %+v", env.Tails["sources"])
+			}
+			notes := strings.Join(env.Notes, "\n")
+			if c.stated > 0 && !strings.Contains(notes, "state_stores") {
+				t.Fatalf("missing state provenance note: %q", notes)
+			}
+			if c.name == "state depth" && (!depth || !strings.Contains(notes, "state_depth")) {
+				t.Fatalf("lost depth limit or note: %+v, %q", env.Tails["sources"], notes)
+			}
+		})
+	}
+}
+
 // A minimal ELF64 AArch64 with symbols, generated rather than a checked-in
-// executable. Instructions mirror Drakkar's stack-alias regression case.
+// executable. Instructions mirror Drakkar's stack-alias and state regression cases.
 func compatibilityELF(t *testing.T) string {
 	t.Helper()
 	data := make([]byte, 0x3400)
@@ -186,6 +270,11 @@ func compatibilityELF(t *testing.T) string {
 		{0x1200, 8, "fragment", []uint32{0x94000010, 0xd65f03c0}},
 		{0x1240, 4, "target", []uint32{0xd65f03c0}},
 		{0x1280, 8, "standalone", []uint32{0x97fffff0, 0xd65f03c0}},
+		{0x1300, 24, "state", []uint32{0xaa0103f3, 0xb4000062, 0xf9004668, 0xd65f03c0, 0xf9404669, 0xd65f03c0}},
+		{0x1380, 56, "state_depth", []uint32{
+			0xaa0103f3, 0xb4000160, 0xb40000a2, 0xb40000e3, 0xf9404a6a, 0xf900466a, 0xd65f03c0,
+			0xf9404e6b, 0xf9004a6b, 0xd65f03c0, 0xf9004e6c, 0xd65f03c0, 0xf9404669, 0xd65f03c0,
+		}},
 	}
 	names := "\x00"
 	for i, f := range functions {
@@ -216,7 +305,7 @@ func compatibilityELF(t *testing.T) string {
 		put64(at+48, align)
 		put64(at+56, entry)
 	}
-	section(1, 1, 1, 6, 0x1000, 0x1000, 0x288, 4, 0, 0, 0)
+	section(1, 1, 1, 6, 0x1000, 0x1000, 0x3b8, 4, 0, 0, 0)
 	section(2, 7, 2, 0, 0, 0x3200, uint64(24*(len(functions)+1)), 8, 24, 3, 1)
 	section(3, 15, 3, 0, 0, 0x3300, uint64(len(names)), 1, 0, 0, 0)
 	section(4, 23, 3, 0, 0, 0x3380, uint64(len(shnames)), 1, 0, 0, 0)

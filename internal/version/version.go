@@ -12,7 +12,7 @@ const Version = "0.21.1"
 // A constant here rather than a -ldflags injection for the same reason as
 // Version: injecting it would mean the release workflow had to know a value that
 // lives in the code.
-const DrakkarTested = "0.12.0 (official darwin/arm64 release, sha256 a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5; commit c850135258e84780ad6bdaa7362e43e667aabb24)"
+const DrakkarTested = "0.13.0 (official darwin/arm64 release, sha256 1289454b0a6e52e1f4a44b559b764b16cb1bff1a724c1fe41fb9be81c1e1b11d; commit 68582f9478fe76eafe008a76e27c3e282be82969)"
 
 // Commit is injected at link time by the release workflow.
 var Commit = "unknown"

@@ -71,19 +71,23 @@ mcp-drakkar 0.21.1
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.12.0 (official darwin/arm64 release, sha256 a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5; commit c850135258e84780ad6bdaa7362e43e667aabb24)
+drakkar tested: 0.13.0 (official darwin/arm64 release, sha256 1289454b0a6e52e1f4a44b559b764b16cb1bff1a724c1fe41fb9be81c1e1b11d; commit 68582f9478fe76eafe008a76e27c3e282be82969)
 ```
 
 `drakkar tested` identifies the exact Drakkar binary used for compatibility
 validation. The current surface is checked against the official macOS ARM64
-release of Drakkar 0.12.0, including all whitelisted flags, stack-reload aliases
-in native slices and the refined fragment rules in async graphs. Its release
+release of Drakkar 0.13.0, including all whitelisted flags, stack-reload aliases,
+persistent state writes and the state-hop depth limit in native slices, and
+the refined fragment rules in async graphs. Its release
 checksums and build provenance identify commit
-`c850135258e84780ad6bdaa7362e43e667aabb24` and SHA-256
-`a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5`.
-The upstream changes through 0.12.0 were reviewed, including DEX references and
+`68582f9478fe76eafe008a76e27c3e282be82969` and SHA-256
+`1289454b0a6e52e1f4a44b559b764b16cb1bff1a724c1fe41fb9be81c1e1b11d`.
+The upstream changes through 0.13.0 were reviewed, including persistent state,
+jump-table resolution, DEX references and
 native indirect calls through table slots; the real checks cover their flags,
-not their complete output contracts, which are tested separately with fixtures.
+not all their output contracts. DEX references and native indirect calls are
+tested separately with fixtures; jump-table traversal is not covered by these
+real compatibility checks.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
@@ -1774,7 +1778,10 @@ DRAKKAR_COMPAT_BIN=/absolute/path/to/drakkar go test ./internal/drakkar ./intern
 These tests check that every whitelisted flag appears in the CLI help, verify
 the reported version, and run the real native slice and async-graph tools on a
 generated AArch64 ELF. They assert both aliased and exact sources, alias notes,
-fragment edge lifting and retention of standalone function edges. They also
+fragment edge lifting and retention of standalone function edges. Native state
+checks compare runs with and without `state`, retain the initial memory source,
+verify `state`, `sources_state`, write provenance in `state_stores`, and
+the `state_depth` source and note when a third hop is not taken. They also
 run callgraph on a generated empty DEX and check the missing-target JSON,
 head/tail split and explanatory note. No corpus,
 network analysis, installation or Rust build is performed by the tests.
