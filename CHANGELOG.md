@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.1]
+
 ### Fixed
 
 - `trace_session_resume`, `trace_export` and `trace_export_annotations` take
