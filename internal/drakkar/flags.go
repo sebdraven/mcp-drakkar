@@ -132,6 +132,12 @@ func init() {
 	known["--native-fields-min"] = valueFlag
 	known["--native-fields-fragment-fanout"] = valueFlag
 	known["--native-fields-max"] = valueFlag
+	// Native indirect calls through a slot, after Drakkar 0.11.0.
+	known["--native-vcalls"] = valueFlag
+	known["--native-vcalls-slot"] = valueFlag
+	known["--native-vcalls-in"] = valueFlag
+	known["--native-vcalls-max"] = valueFlag
+	known["--native-vcalls-fragment-fanout"] = valueFlag
 	// --dart-snapshot and its options: Drakkar 0.5.0
 	known["--dart-snapshot"] = switchFlag
 	known["--dart-max-rows"] = valueFlag
