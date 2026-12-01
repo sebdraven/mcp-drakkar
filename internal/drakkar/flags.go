@@ -119,6 +119,8 @@ func init() {
 	known["--native-slice-follow"] = valueFlag
 	known["--native-slice-max-steps"] = valueFlag
 	known["--native-slice-max-sources"] = valueFlag
+	// After Drakkar 0.12.0.
+	known["--native-slice-state"] = valueFlag
 	known["--native-async-graph"] = valueFlag
 	known["--native-async-from"] = valueFlag
 	known["--native-async-to"] = valueFlag
