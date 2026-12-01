@@ -29,6 +29,7 @@ hand and pasting the output into a conversation:
 - [Background jobs](#background-jobs)
 - [Reading a sample through its bundle](#reading-a-sample-through-its-bundle)
 - [Java call graph around a method](#java-call-graph-around-a-method)
+- [Bytecode references to a method or a string](#bytecode-references-to-a-method-or-a-string)
 - [Native code](#native-code)
 - [Muninn, the reasoning record](#muninn-the-reasoning-record)
 - [Design rules](#design-rules)
@@ -135,7 +136,7 @@ table is the map.
 | Tool | What it answers |
 |---|---|
 | `drakkar_version` | which Drakkar is in use, which one this server was written against, the timeouts, and where output lands by default — call it first when something refuses |
-| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`, `callgraph`; reads no sample |
+| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`, `callgraph`, `dex_xrefs`; reads no sample |
 
 **Manifest, signature, dating**
 
@@ -158,6 +159,7 @@ table is the map.
 | `drakkar_orphan_audit` | methods unreachable from the roots, in islands, over four root stages |
 | `drakkar_probe_api` | is this one API a graph node, and is it reachable, with paths |
 | `drakkar_callgraph` | callers and callees of one method, with call-site offsets and paths from the roots, addressed like a Muninn java anchor — [details](#java-call-graph-around-a-method) |
+| `drakkar_dex_xrefs` | the bytecode sites referencing a method, virtual and interface dispatch included with `hierarchy`, or a string, each named like a Muninn java anchor — a `via_*` match is a candidate — [details](#bytecode-references-to-a-method-or-a-string) |
 
 **Bundle** — see [below](#reading-a-sample-through-its-bundle)
 
@@ -494,9 +496,67 @@ field and of the limits: overloads are merged, and virtual dispatch, reflection
 and calls through native code are not followed. A missing edge is therefore
 never a proof that the call does not happen. Read it before interpreting a slice.
 
+## Bytecode references to a method or a string
+
+`drakkar_dex_xrefs` runs `drakkar <path> --dex-xrefs` with one
+`--dex-xrefs-method` per method target and one `--dex-xrefs-string` per
+substring: the bytecode sites that reference a method — with `hierarchy`, the
+calls dispatched to it through its class hierarchy, virtual and interface
+dispatch included — or a string containing the substring. A Drakkar without the
+mode refuses the option, and its message comes back verbatim in `errors` and in
+the notes.
+
+```text
+drakkar_dex_xrefs {"path": "/corpus/sample.apk", "out_dir": "/cases/2026-11/xrefs",
+                   "methods": ["Lcom/x/Api;->send(Ljava/lang/String;)V"],
+                   "strings": ["http://", "-secret"], "hierarchy": true}
+→ argv: /corpus/sample.apk --dex-xrefs
+        --dex-xrefs-method=Lcom/x/Api;->send(Ljava/lang/String;)V
+        --dex-xrefs-string=http:// --dex-xrefs-string=-secret
+        --dex-xrefs-hierarchy
+        --format=json --json-out=/cases/2026-11/xrefs/report.json
+  result:      input, dexes (dex, dex_sha256), classes_skipped, methods_undecoded,
+               targets[] (kind, target, refs_total, truncated)
+  tails.refs:  every ref whole (dex, dex_sha256, class, method, offset, opcode,
+               match, referenced, value), target
+  tails.errors
+  report_path = /cases/2026-11/xrefs/report.json
+```
+
+| Parameter | |
+|---|---|
+| `path` | required, absolute: one APK or one raw DEX |
+| `methods` | `--dex-xrefs-method`, once per element: `Lcom/x/Y;->name` or `Lcom/x/Y;->name(desc)ret` |
+| `strings` | `--dex-xrefs-string`, once per element: a substring; always passed attached with `=`, so one starting with `-` is never read as an option |
+| `hierarchy` | `--dex-xrefs-hierarchy`: also match the calls dispatched to a method target through its class hierarchy |
+| `max` | `--dex-xrefs-max`: refs Drakkar renders per target; `refs_total` stays exact |
+| `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_callgraph`, timeout class included; `max_rows` cuts the `refs` tail |
+
+At least one target, in `methods` or `strings`, is required: without one the
+server refuses before Drakkar runs. It also checks that a method target is
+shaped `L…;->name`, with no space, that no substring is empty and that `max` is
+not negative, and leaves every other refusal to Drakkar. A parameter left out
+adds no option, so Drakkar's default applies.
+
+The head carries `input`, `dexes` whole, `classes_skipped`, `methods_undecoded`
+and each target without its `refs`; every ref goes whole to the `refs` tail,
+with the `target` it belongs to, cut at `max_rows`. A note gives the exact
+`refs_total` of each target Drakkar cut, and another names each target without
+ref.
+
+**Muninn.** `class`, `method`, `dex` and `dex_sha256` of a ref are those of a
+Muninn `java` anchor on the method holding the reference, so a claim anchored
+there can cite the `observation_id` of the call.
+
+A match named `via_*` is a candidate: it holds only if that dispatch does reach
+the target at run time. Reflection, `invoke-custom` and calls from native code
+escape the mode, so no ref is never a proof that a method or a string is unused.
+`drakkar_legend` with topic `dex_xrefs` prints Drakkar's own definition of every
+field and of the limits.
+
 ## Native code
 
-Thirteen tools read the native side of a sample, nothing executed. `drakkar_native`
+Fourteen tools read the native side of a sample, nothing executed. `drakkar_native`
 is the entry point: it finds every ELF by content, binds the DEX native methods
 to it, and gives the `elfs[].path` the other tools take as `elf`. From there:
 
