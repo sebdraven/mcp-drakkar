@@ -4,7 +4,7 @@ package version
 // Version is declared here rather than injected at link time, so that the
 // release workflow has something to compare the tag against. A version that
 // only ever comes from -ldflags can never disagree with the tag.
-const Version = "0.20.0"
+const Version = "0.21.0"
 
 // DrakkarTested identifies the official binary used for compatibility checks.
 // Its SHA-256 and source commit match the release checksums and build provenance.
