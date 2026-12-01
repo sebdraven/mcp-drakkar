@@ -60,7 +60,7 @@ func seed(t *testing.T) (path, session, observation, claim string) {
 	}
 	defer w.Close()
 	ctx := context.Background()
-	sess, _, err := w.StartSession(ctx, "a sample")
+	sess, _, err := w.StartSession(ctx, "seed-owner", "test/1 pid 1 2026-12-01T08:40:00Z", "a sample")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,11 +77,11 @@ func seed(t *testing.T) (path, session, observation, claim string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	obs, err := w.RecordObservation(ctx, muninn.ObservationInput{Tool: "drakkar_native", Argv: []string{"drakkar", lib}, OutDir: out, EnvelopePath: env})
+	obs, err := w.RecordObservation(ctx, muninn.ObservationInput{Owner: "seed-owner", SessionID: sess.ID, Tool: "drakkar_native", Argv: []string{"drakkar", lib}, OutDir: out, EnvelopePath: env})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := w.AddClaim(ctx, muninn.ClaimInput{
+	c, err := w.AddClaim(ctx, "seed-owner", sess.ID, muninn.ClaimInput{
 		Text:     "JNI_OnLoad registers three natives",
 		Kind:     muninn.KindFact,
 		Supports: []string{obs},
@@ -139,7 +139,7 @@ func TestAPI(t *testing.T) {
 
 	rec, _ := get(t, h, "GET", "/api/sessions", host)
 	var list []muninn.SessionSummary
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != 200 || err != nil || len(list) != 1 || list[0].ID != session || list[0].Counts.Claims != 1 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); rec.Code != 200 || err != nil || len(list) != 1 || list[0].ID != session || list[0].Counts.Claims != 1 || list[0].OwnerLabel != "test/1 pid 1 2026-12-01T08:40:00Z" {
 		t.Errorf("/api/sessions: %d %s", rec.Code, rec.Body)
 	}
 

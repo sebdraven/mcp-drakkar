@@ -199,13 +199,17 @@ func sessionsCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTITLE\tCREATED_AT\tCLOSED_AT\tOBSERVATIONS\tCLAIMS\tANCHORS\tTRIPLES")
+	fmt.Fprintln(tw, "ID\tTITLE\tCREATED_AT\tCLOSED_AT\tOWNER\tOBSERVATIONS\tCLAIMS\tANCHORS\tTRIPLES")
 	for _, s := range list {
 		closed := s.ClosedAt
 		if closed == "" {
 			closed = "(active)"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\n", s.ID, oneLine(s.Title), s.CreatedAt, closed,
+		owner := oneLine(s.OwnerLabel)
+		if owner == "" {
+			owner = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\n", s.ID, oneLine(s.Title), s.CreatedAt, closed, owner,
 			s.Counts.Observations, s.Counts.Claims, s.Counts.Anchors, s.Counts.Triples)
 	}
 	if err := tw.Flush(); err != nil {
