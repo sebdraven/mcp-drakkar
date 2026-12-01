@@ -1280,6 +1280,48 @@ relative path, or a file that cannot be opened, is logged on stderr and leaves
 Muninn off; the server still starts. A Muninn database whose schema version this
 build does not know is refused, by both binaries.
 
+### Sessions and parallel agents
+
+A session belongs to the `mcp-drakkar` process, that is the MCP connection,
+that started it. Several agents can share one `DRAKKAR_MUNINN_DB`, each through
+its own `mcp-drakkar`, and trace in parallel: each has its own sessions, and
+nothing one does adds to, or closes, another's.
+
+At startup each `mcp-drakkar` draws a random owner token (`crypto/rand`, hex).
+It is kept in memory and stored nowhere but in the `owner` column of the
+sessions it holds, next to an `owner_label` for display: the MCP client name and
+version from the initialize request, the PID and the start time, for example
+`Claude/1.2 pid 4242 2026-12-01T08:40:00Z`. The process also keeps its current
+session in memory: `trace_session_start` and `trace_session_resume` set it,
+`trace_session_close` clears it.
+
+- Every Drakkar call is recorded in the current session captured when the call
+  starts. A background job captures it when it is started, writes it to
+  `job.json` as `session_id`, and is recorded in that session when it ends,
+  not in whatever is current then. A job started with no session records
+  nothing, even if a session opens before it ends; a job whose session was
+  closed before it ended records nothing, and its envelope says so.
+- `trace_session_start` closes the session this process had open, if any, and
+  never another process's.
+- `trace_claim` and `trace_retract` always write to the caller's current
+  session and take no `session_id`; a claim citing an observation or a claim of
+  another session is refused.
+- `trace_export` and `trace_export_annotations` read any session by
+  `session_id`.
+
+The owner token is lost when the process ends. After a restart,
+`trace_session_resume {session_id}` makes an open session the new process's
+current one. A session held by another owner is refused, as the server cannot
+tell whether that process is still alive; `force` takes it over, and the former
+owner can no longer write to it. A closed session cannot be resumed.
+
+**Migration.** Schema version 2 adds `owner` and `owner_label` to `sessions`
+and drops the unique index that allowed one open session per database. The
+first `mcp-drakkar` to open a version-1 database migrates it, in one
+transaction; `drakkar-muninn` refuses a version-1 database until then. Sessions
+created before have an empty owner: they stay readable and exportable, and must
+be resumed with `trace_session_resume`, no `force` needed, to be written to.
+
 Then serve it:
 
 ```sh
@@ -1301,7 +1343,7 @@ cannot reach it through DNS rebinding.
 
 | Table | Holds | Written by |
 |---|---|---|
-| `sessions` | `id`, `title`, `created_at`, `closed_at`; one active at a time | `trace_session_start`, `trace_session_close` |
+| `sessions` | `id`, `title`, `created_at`, `closed_at`, `owner` (the token of the process that may write to it, never exported), `owner_label`; several may be open at once | `trace_session_start`, `trace_session_resume`, `trace_session_close` |
 | `observations` | one Drakkar call: `tool`, `job_id`, exact `argv`, `drakkar_version`, `server_version`, `exit_code`, `complete`, `timed_out`, `cancelled`, `out_dir`, `report_path`, `envelope_sha256`, `report_sha256` | the server, after `envelope.json` is written |
 | `observation_inputs` | `path` and `sha256` of each argv element that names an existing regular file outside `out_dir` | the server |
 | `claims` | `text`, `kind`, optional `confidence` | `trace_claim`, `trace_retract` |
@@ -1313,11 +1355,13 @@ cannot reach it through DNS rebinding.
 
 Every id is a UUID v4. Every hash is a whole SHA-256, computed by streaming the
 file. Observations, claims, citations, anchors and triples are never updated or
-deleted — SQLite triggers refuse it — and a session can only be closed, once.
+deleted — SQLite triggers refuse it — and a session can only be closed, once,
+or handed to another owner while open.
 
-An observation is recorded only while a session is active; a call made with no
-session active is not recorded, and says nothing about it. Its inputs are the
-argv elements, or the values of `--flag=value` elements, that are absolute paths
+An observation is recorded only in the session current when the call started;
+a call made with no session is not recorded, and says nothing about it. Its
+inputs are the argv elements, or the values of `--flag=value` elements, that
+are absolute paths
 to existing regular files outside the call's `out_dir`; `argv[0]`, the engine,
 is identified by `drakkar_version` instead. `envelope.json` is hashed as
 written, before `observation_id` is added to the answer, so the file on disk
@@ -1335,9 +1379,10 @@ Claim kinds and what each must cite:
 | `hypothesis` | nothing |
 | `retraction` | exactly one claim in `derives_from`: the one it withdraws; no anchor |
 
-A claim is refused, with every violation listed and nothing stored, when no
-session is active; when a cited id does not exist or belongs to another session;
-when an id is cited twice; when its kind's rule above is broken; or when an
+A claim is refused, with every violation listed and nothing stored, when the
+caller has no open session of its own; when a cited id does not exist or
+belongs to another session; when an id is cited twice; when its kind's rule
+above is broken; or when an
 anchor breaks its schema, names an observation that is unknown or from another
 session, or names a sample that is not a file input of that observation (see
 Anchor hashes below). A claim can only cite claims that already exist, so the graph is
@@ -1375,14 +1420,16 @@ retracted at most once.
 
 | Tool | |
 |---|---|
-| `trace_session_start {title}` | opens a session and makes it active, closing the one before |
-| `trace_session_close {}` | closes the active session |
+| `trace_session_start {title}` | opens a session and makes it this process's current one, closing this process's previous one; answers with `session_id`, `title` and `owner_label` |
+| `trace_session_resume {session_id, force?}` | makes an open session this process's current one, after a restart or for a session created before owners; `force` takes over a session held by another process |
+| `trace_session_close {}` | closes this process's current session |
 | `trace_claim {text, kind, confidence?, supports[], derives_from[], anchors[], triples[]}` | records a claim, or refuses it with every violation |
 | `trace_retract {claim_id, reason}` | records the retraction of a claim |
 | `trace_export {session_id?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 | `trace_export_annotations {session_id?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 
-`session_id` omitted means the active session.
+`session_id` omitted means this process's current session. Any session can be
+exported, whoever holds it.
 
 ### Command line and HTTP
 
@@ -1397,14 +1444,15 @@ and use the same export code as the `trace_*` tools.
 
 | Route | |
 |---|---|
-| `GET /api/sessions` | every session with its counts |
+| `GET /api/sessions` | every session with its counts and `owner_label` |
 | `GET /api/sessions/{id}/graph` | `observations`, `claims`, `edges` (`from`, `to`, `type`: `supports`, `derives` or `retracts`), `anchors`, `triples` |
 | `GET /api/sessions/{id}/export` | the full export |
 | `GET /api/sessions/{id}/annotations` | the annotations export |
 | `GET /api/observations/{id}` | the observation and its `envelope.json`, read from `out_dir`, with `integrity`: `ok`, `missing` (the file is gone) or `mismatch` (its SHA-256 is no longer the recorded one) |
 
 JSON only, errors as `{"error": "…"}`, and no route writes. `/` serves the UI,
-embedded in the binary with no external resource: the session list, the claim
+embedded in the binary with no external resource: the session list, with the
+`owner_label` of each session and every open one marked active, the claim
 graph in layers (observations at the bottom, claims above by depth, conclusions
 on top), the details of a claim or observation on click, a filterable table of
 triples, and a legend of every kind, edge, status, integrity and origin value.
@@ -1414,9 +1462,10 @@ WebSocket or server-sent events. It refreshes in two ways:
 
 - **Live**, the header switch, on by default; its state is remembered by the
   browser. Every 2 s, while the tab is visible, the page asks
-  `GET /api/sessions`. It redraws the session list only when an `id`, a count
-  or `closed_at` changed, and reloads the selected session's graph only when
-  that session's counts changed. The selected session, tab, triple filter,
+  `GET /api/sessions`. It redraws the session list only when an `id`, a count,
+  `closed_at` or `owner_label` changed, and reloads the selected session's
+  graph only when that session's counts changed. The selected session, tab,
+  triple filter,
   selected node and its details, and the scroll positions of the graph and the
   table are kept. New claims and observations are highlighted for about 3 s.
   The header shows `Live · updated hh:mm:ss`; on an error the message goes to
