@@ -199,6 +199,7 @@ table is the map.
 | `drakkar_native_vtables` | the Rust method tables, found by their shape — candidates, not proofs — [details](#listing-rust-method-tables) |
 | `drakkar_native_labels` | per function, its strings and a readable label: its function name (`fn_name`), else its log tag (`log_tag`), else its source path (`source_path`) — a reading aid, not a proven name — [details](#labelling-native-functions-by-their-strings) |
 | `drakkar_native_find` | the instructions that read, write or form the address of a structure field at given offsets, with per-function counts — candidates, as an offset names a field only in one structure — [details](#finding-who-touches-a-structure-field) |
+| `drakkar_native_vcalls` | the indirect calls through a slot: an 8-byte load at given offsets paired with the `blr` or `br` using it, through outlined fragments too — candidates, as an offset alone names no table — [details](#pairing-indirect-calls-with-their-slot) |
 | `drakkar_native_slice` | where a value comes from, walking one function backwards on every path at once: arguments, initial memory, constants, addresses, calls — sources may be too many, never too few within the budget — [details](#tracing-a-value-back-to-its-sources) |
 | `drakkar_native_async_graph` | a graph of direct calls and Rust method-table creation, to go from one function to another across indirect calls — possible paths, not executed ones — [details](#crossing-indirect-calls-through-method-tables) |
 | `drakkar_native_fields` | per function, the field names a serde or prost deserializer references, its type-shaped names and its callers — an identifier is not necessarily a field — [details](#listing-the-fields-a-deserializer-reads) |
@@ -504,17 +505,19 @@ to it, and gives the `elfs[].path` the other tools take as `elf`. From there:
   `drakkar_native_fields`, to list the structures read from JSON or protobuf;
 - what refers to an address, with `drakkar_native_xrefs`, and what a block of
   data holds, with `drakkar_native_words` and `drakkar_native_vtables`;
-- who touches a structure field, with `drakkar_native_find`, and how one gets
+- who touches a structure field, with `drakkar_native_find`, which indirect
+  calls go through a slot, with `drakkar_native_vcalls`, and how one gets
   from a function to another across indirect calls, with
   `drakkar_native_async_graph`;
 - the instructions of a function, with `drakkar_native` `listing`, and where a
   value comes from, forwards path by path with `drakkar_native_symex` or
   backwards on all paths at once with `drakkar_native_slice`.
 
-The nine modes that work on addresses of an AArch64 ELF — `drakkar_native_symex`,
+The ten modes that work on addresses of an AArch64 ELF — `drakkar_native_symex`,
 `drakkar_native_xrefs`, `drakkar_native_words`, `drakkar_native_vtables`,
-`drakkar_native_labels`, `drakkar_native_find`, `drakkar_native_slice`,
-`drakkar_native_async_graph` and `drakkar_native_fields` — share their
+`drakkar_native_labels`, `drakkar_native_find`, `drakkar_native_vcalls`,
+`drakkar_native_slice`, `drakkar_native_async_graph` and
+`drakkar_native_fields` — share their
 conventions. Each takes one APK or one raw
 ELF recognised by its magic. The server checks the form of a parameter only — hex
 addresses, list sizes, integers not negative — refuses before Drakkar runs when
@@ -522,8 +525,8 @@ it is wrong, and leaves every other refusal to Drakkar. A parameter left out add
 no option, so Drakkar's default applies. When Drakkar refuses a call and writes no
 report, its message comes back verbatim in `errors` and in the notes; for
 `drakkar_native_words`, `drakkar_native_vtables`, `drakkar_native_labels`,
-`drakkar_native_find`, `drakkar_native_slice`, `drakkar_native_async_graph` and
-`drakkar_native_fields`, a note also says whether that Drakkar lacks the mode
+`drakkar_native_find`, `drakkar_native_vcalls`, `drakkar_native_slice`,
+`drakkar_native_async_graph` and `drakkar_native_fields`, a note also says whether that Drakkar lacks the mode
 itself or only one of its options. A field absent from a report stays absent, and `drakkar_legend` with
 topic `native` defines every field, in one section per mode.
 
@@ -996,6 +999,57 @@ pointer computed first (`add`, then a load at offset 0) shows as `addr`, not as
 `load` or `store`; an access inside an outlined fragment is reported in the
 fragment, not in its callers; an offset held in a register, or a copy through
 `memcpy`, escapes the mode; the limits of the code walk apply.
+
+### Pairing indirect calls with their slot
+
+`drakkar_native_vcalls` runs `drakkar <apk> --native --native-vcalls=<elf|*>
+--native-vcalls-slot=<o1,o2,…>` with the filters below: over the whole code of
+an AArch64 ELF, with no execution, Drakkar pairs an 8-byte load at a requested
+offset with the `blr` or `br` that jumps through the loaded register, including
+when the jump sits in an outlined fragment reached by `bl`: `call_addr` is then
+the caller's `bl` and `jump_addr` the fragment's `br`. The mode needs a Drakkar
+later than 0.11.0; an older one refuses the option, and its message comes back
+verbatim in `errors` and in the notes.
+
+```text
+drakkar_native_vcalls {"apk": "/corpus/sample.apk", "out_dir": "/cases/2026-11/vcalls",
+                       "elf": "lib/arm64-v8a/libapp.so", "slots": ["0x18", "-0x8"]}
+→ argv: /corpus/sample.apk --native --native-vcalls=lib/arm64-v8a/libapp.so
+        --native-vcalls-slot=0x18,-0x8
+        --format=json --json-out=/cases/2026-11/vcalls/report.json
+  result.vcalls[]: elf, matches_total, functions_total, truncated, and every other
+                   ELF-level field of the report
+  tails.functions: every function whole (fn_start, fn_end, bound, counts[] {slot,
+                   calls}), elf
+  tails.matches:   every match whole (fn_start, fn_end, call_addr, jump_addr,
+                   mnemonic, target_reg, slot, load_addr, via_fragment,
+                   load_in_fragment, shared, fragment_callers, table_src,
+                   self_src), elf
+  tails.errors
+  report_path = /cases/2026-11/vcalls/report.json
+```
+
+| Parameter | |
+|---|---|
+| `apk` | required, absolute: one APK, or one raw ELF |
+| `elf` | path of the ELF in the APK, or `*`; omitted, `*`: every AArch64 ELF |
+| `slots` | `--native-vcalls-slot`, required: 1 to 16 hex offsets, `0x` optional, a leading `-` allowed; always passed attached with `=`, so a negative offset is never read as an option |
+| `in` | `--native-vcalls-in`: 1 to 64 hex addresses; keep the functions containing one of them |
+| `max` | `--native-vcalls-max`: matches Drakkar renders per ELF; `matches_total`, `functions_total` and `functions[]` stay exact |
+| `fragment_fanout` | `--native-vcalls-fragment-fanout`: callers above which a jump inside a fragment is shared |
+| `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_native_find`, timeout class included; `max_rows` cuts the `functions` and the `matches` tails each |
+
+The head carries every ELF-level field but the `functions` and `matches`
+arrays, which go whole to two tails, each element with its `elf`, both cut at
+`max_rows`. When Drakkar cut the matches (`truncated`), a note gives
+`matches_total` and `functions_total` and recalls the slots, the filters and
+`max`; an ELF with no match gets a note too. `drakkar_legend` with topic
+`native` defines every field in its VCALLS section.
+
+The matches are candidates: an offset alone does not name a table, as every
+table with a method at that offset shares it, and the register state is lost at
+joins, so a load and a jump on either side of a join are not paired. No match
+is therefore not proof that no call goes through the slot.
 
 ### Tracing a value back to its sources
 
