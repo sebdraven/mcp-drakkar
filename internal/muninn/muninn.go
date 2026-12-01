@@ -23,7 +23,7 @@ const (
 	// EnvelopeFile is the name service.Do gives the envelope it writes.
 	EnvelopeFile = "envelope.json"
 
-	SchemaVersion = 1
+	SchemaVersion = 2
 
 	busyTimeoutMS = 5000
 	// Fixed width, so that the text order of two timestamps is their time order.
@@ -32,8 +32,10 @@ const (
 
 var (
 	ErrReadOnly        = errors.New("the Muninn database is open read-only")
-	ErrNoActiveSession = errors.New("no active session: call trace_session_start first")
+	ErrNoActiveSession = errors.New("no active session: call trace_session_start, or trace_session_resume, first")
 	ErrNotFound        = errors.New("not found")
+	ErrSessionClosed   = errors.New("the session is closed")
+	ErrNotOwner        = errors.New("the session belongs to another server process")
 )
 
 // Store is one Muninn database, open for writing or read-only.
@@ -107,6 +109,8 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// migrate creates a new database at version 1, then applies every migration
+// up to SchemaVersion, all in one transaction.
 func (s *Store) migrate(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -118,53 +122,102 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'`).Scan(&versioned); err != nil {
 		return err
 	}
-	if versioned == 1 {
-		return s.checkSchema(ctx, tx)
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
-		return err
-	}
-	if tables > 0 {
-		return fmt.Errorf("%s is not a Muninn database: it has tables but no schema_version", s.path)
-	}
-	for _, stmt := range schemaStatements() {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("creating the Muninn schema: %w", err)
+	if versioned == 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
+			return err
+		}
+		if tables > 0 {
+			return fmt.Errorf("%s is not a Muninn database: it has tables but no schema_version", s.path)
+		}
+		for _, stmt := range schemaV1() {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("creating the Muninn schema: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (1)`); err != nil {
+			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (?)`, SchemaVersion); err != nil {
+	version, err := s.schemaVersion(ctx, tx)
+	if err != nil {
 		return err
+	}
+	if version < 1 || version > SchemaVersion {
+		return fmt.Errorf("%s has schema version %d, and this build only knows versions 1 to %d", s.path, version, SchemaVersion)
+	}
+	for ; version < SchemaVersion; version++ {
+		for _, stmt := range migrations[version] {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migrating %s from schema version %d: %w", s.path, version, err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE schema_version SET version = ?`, version+1); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
 func (s *Store) checkSchema(ctx context.Context, q querier) error {
+	version, err := s.schemaVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	if version < SchemaVersion {
+		return fmt.Errorf("%s has schema version %d, and this build only knows version %d: open it once with mcp-drakkar, which migrates it", s.path, version, SchemaVersion)
+	}
+	if version != SchemaVersion {
+		return fmt.Errorf("%s has schema version %d, and this build only knows version %d", s.path, version, SchemaVersion)
+	}
+	return nil
+}
+
+func (s *Store) schemaVersion(ctx context.Context, q querier) (int, error) {
 	rows, err := q.QueryContext(ctx, `SELECT version FROM schema_version`)
 	if err != nil {
-		return fmt.Errorf("%s is not a Muninn database: %w", s.path, err)
+		return 0, fmt.Errorf("%s is not a Muninn database: %w", s.path, err)
 	}
 	var versions []int
 	for rows.Next() {
 		var v int
 		if err := rows.Scan(&v); err != nil {
 			_ = rows.Close()
-			return err
+			return 0, err
 		}
 		versions = append(versions, v)
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	if len(versions) != 1 {
-		return fmt.Errorf("%s has %d schema_version rows, expected exactly one", s.path, len(versions))
+		return 0, fmt.Errorf("%s has %d schema_version rows, expected exactly one", s.path, len(versions))
 	}
-	if versions[0] != SchemaVersion {
-		return fmt.Errorf("%s has schema version %d, and this build only knows version %d", s.path, versions[0], SchemaVersion)
-	}
-	return nil
+	return versions[0], nil
 }
 
-func schemaStatements() []string {
+// migrations[v] takes a database from schema version v to v+1.
+var migrations = map[int][]string{
+	// Sessions get an owner, the opaque token of the server process that may
+	// write to them, so that several processes can each have one open at once.
+	// Sessions created before keep owner '' and must be resumed to be written to.
+	1: {
+		`DROP INDEX sessions_one_active`,
+		`DROP TRIGGER sessions_close_only`,
+		`ALTER TABLE sessions ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE sessions ADD COLUMN owner_label TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX sessions_open_owner ON sessions (owner) WHERE closed_at IS NULL`,
+		// An open session may be closed once, or handed to another owner; a
+		// closed one never changes again.
+		`CREATE TRIGGER sessions_close_or_reown BEFORE UPDATE ON sessions
+			WHEN OLD.closed_at IS NOT NULL
+				OR NEW.id IS NOT OLD.id OR NEW.title IS NOT OLD.title OR NEW.created_at IS NOT OLD.created_at
+				OR (NEW.closed_at IS NOT NULL AND (NEW.owner IS NOT OLD.owner OR NEW.owner_label IS NOT OLD.owner_label))
+			BEGIN SELECT RAISE(ABORT, 'a Muninn session can only be closed once, or handed to another owner while open'); END`,
+	},
+}
+
+// schemaV1 is the first schema; migrations bring it to SchemaVersion.
+func schemaV1() []string {
 	stmts := []string{
 		`CREATE TABLE schema_version (version INTEGER NOT NULL)`,
 		`CREATE TABLE sessions (

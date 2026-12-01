@@ -87,8 +87,8 @@ func TestCompatibilityNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := env.Result.(map[string]any)["drakkar_version"]; got != "drakkar 0.11.0" {
-		t.Fatalf("expected Drakkar 0.11.0, got %v", got)
+	if got := env.Result.(map[string]any)["drakkar_version"]; got != "drakkar 0.12.0" {
+		t.Fatalf("expected Drakkar 0.12.0, got %v", got)
 	}
 	elf := compatibilityELF(t)
 	check := func(t *testing.T, env *Envelope, err error) {

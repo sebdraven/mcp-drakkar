@@ -25,9 +25,9 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("claim refused, %d violation(s):\n- %s", len(e.Violations), strings.Join(e.Violations, "\n- "))
 }
 
-// AddClaim validates and stores a claim in the active session. A claim is never
-// updated or deleted afterwards.
-func (s *Store) AddClaim(ctx context.Context, in ClaimInput) (*Claim, error) {
+// AddClaim validates and stores a claim in sessionID, which must be open and
+// belong to owner. A claim is never updated or deleted afterwards.
+func (s *Store) AddClaim(ctx context.Context, owner, sessionID string, in ClaimInput) (*Claim, error) {
 	if s.readOnly {
 		return nil, ErrReadOnly
 	}
@@ -37,7 +37,7 @@ func (s *Store) AddClaim(ctx context.Context, in ClaimInput) (*Claim, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	sess, err := activeSession(ctx, tx)
+	sess, err := writableSession(ctx, tx, owner, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -101,9 +101,9 @@ func (s *Store) AddClaim(ctx context.Context, in ClaimInput) (*Claim, error) {
 	return c, nil
 }
 
-// Retract records a retraction of claimID whose text is the reason.
-func (s *Store) Retract(ctx context.Context, claimID, reason string) (*Claim, error) {
-	return s.AddClaim(ctx, ClaimInput{Text: reason, Kind: KindRetraction, DerivesFrom: []string{claimID}})
+// Retract records, in sessionID, a retraction of claimID whose text is the reason.
+func (s *Store) Retract(ctx context.Context, owner, sessionID, claimID, reason string) (*Claim, error) {
+	return s.AddClaim(ctx, owner, sessionID, ClaimInput{Text: reason, Kind: KindRetraction, DerivesFrom: []string{claimID}})
 }
 
 func validateClaim(ctx context.Context, q querier, sessionID string, in ClaimInput) ([]string, error) {
@@ -191,7 +191,7 @@ func checkRefs(ctx context.Context, q querier, table, noun, field, sessionID str
 		case !ok:
 			add("%s[%d]: no %s %q exists", field, i, noun, id)
 		case sess != sessionID:
-			add("%s[%d]: %s %s belongs to session %s, not to the active session %s", field, i, noun, id, sess, sessionID)
+			add("%s[%d]: %s %s belongs to session %s, not to this session %s", field, i, noun, id, sess, sessionID)
 		}
 	}
 	return nil
@@ -236,7 +236,7 @@ func checkAnchor(ctx context.Context, q querier, sessionID, p string, a AnchorIn
 		case !ok:
 			add("%s: no observation %q exists", p, a.ObservationID)
 		case sess != sessionID:
-			add("%s: observation %s belongs to session %s, not to the active session %s", p, a.ObservationID, sess, sessionID)
+			add("%s: observation %s belongs to session %s, not to this session %s", p, a.ObservationID, sess, sessionID)
 		default:
 			if inputs, err = inputHashes(ctx, q, a.ObservationID); err != nil {
 				return err

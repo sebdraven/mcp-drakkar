@@ -29,6 +29,7 @@ hand and pasting the output into a conversation:
 - [Background jobs](#background-jobs)
 - [Reading a sample through its bundle](#reading-a-sample-through-its-bundle)
 - [Java call graph around a method](#java-call-graph-around-a-method)
+- [Bytecode references to a method or a string](#bytecode-references-to-a-method-or-a-string)
 - [Native code](#native-code)
 - [Muninn, the reasoning record](#muninn-the-reasoning-record)
 - [Design rules](#design-rules)
@@ -70,18 +71,19 @@ mcp-drakkar 0.20.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.11.0 (local build, sha256 3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9; build commit unverified)
+drakkar tested: 0.12.0 (official darwin/arm64 release, sha256 a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5; commit c850135258e84780ad6bdaa7362e43e667aabb24)
 ```
 
 `drakkar tested` identifies the exact Drakkar binary used for compatibility
-validation. The current surface is checked against a local source build of
-0.11.0, including the callgraph flags, stack-reload aliases
-in native slices and the refined fragment rules in async graphs. Its build
-commit is unverified; it is not claimed to be the official v0.11.0 artefact.
-Its macOS ARM64 SHA-256 is
-`3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9`.
-The 0.11.0 DEX-origin and full-descriptor additions were reviewed; the checks
-below cover only the existing flag and targeted output contracts.
+validation. The current surface is checked against the official macOS ARM64
+release of Drakkar 0.12.0, including all whitelisted flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. Its release
+checksums and build provenance identify commit
+`c850135258e84780ad6bdaa7362e43e667aabb24` and SHA-256
+`a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5`.
+The upstream changes through 0.12.0 were reviewed, including DEX references and
+native indirect calls through table slots; the real checks cover their flags,
+not their complete output contracts, which are tested separately with fixtures.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
@@ -135,7 +137,7 @@ table is the map.
 | Tool | What it answers |
 |---|---|
 | `drakkar_version` | which Drakkar is in use, which one this server was written against, the timeouts, and where output lands by default — call it first when something refuses |
-| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`, `callgraph`; reads no sample |
+| `drakkar_legend` | Drakkar's own legend for a mode, where a metric's limits are stated: topics `manifest`, `cert`, `dating`, `assets`, `entries`, `resources`, `api_surface`, `diff_dex`, `diff_strings`, `diff_explain`, `diff_matrix`, `disasm`, `decompile`, `bundle`, `native`, `dart_snapshot`, `native_strings`, `callgraph`, `dex_xrefs`; reads no sample |
 
 **Manifest, signature, dating**
 
@@ -158,6 +160,7 @@ table is the map.
 | `drakkar_orphan_audit` | methods unreachable from the roots, in islands, over four root stages |
 | `drakkar_probe_api` | is this one API a graph node, and is it reachable, with paths |
 | `drakkar_callgraph` | callers and callees of one method, with call-site offsets and paths from the roots, addressed like a Muninn java anchor — [details](#java-call-graph-around-a-method) |
+| `drakkar_dex_xrefs` | the bytecode sites referencing a method, virtual and interface dispatch included with `hierarchy`, or a string, each named like a Muninn java anchor — a `via_*` match is a candidate — [details](#bytecode-references-to-a-method-or-a-string) |
 
 **Bundle** — see [below](#reading-a-sample-through-its-bundle)
 
@@ -199,6 +202,7 @@ table is the map.
 | `drakkar_native_vtables` | the Rust method tables, found by their shape — candidates, not proofs — [details](#listing-rust-method-tables) |
 | `drakkar_native_labels` | per function, its strings and a readable label: its function name (`fn_name`), else its log tag (`log_tag`), else its source path (`source_path`) — a reading aid, not a proven name — [details](#labelling-native-functions-by-their-strings) |
 | `drakkar_native_find` | the instructions that read, write or form the address of a structure field at given offsets, with per-function counts — candidates, as an offset names a field only in one structure — [details](#finding-who-touches-a-structure-field) |
+| `drakkar_native_vcalls` | the indirect calls through a slot: an 8-byte load at given offsets paired with the `blr` or `br` using it, through outlined fragments too — candidates, as an offset alone names no table — [details](#pairing-indirect-calls-with-their-slot) |
 | `drakkar_native_slice` | where a value comes from, walking one function backwards on every path at once: arguments, initial memory, constants, addresses, calls — sources may be too many, never too few within the budget — [details](#tracing-a-value-back-to-its-sources) |
 | `drakkar_native_async_graph` | a graph of direct calls and Rust method-table creation, to go from one function to another across indirect calls — possible paths, not executed ones — [details](#crossing-indirect-calls-through-method-tables) |
 | `drakkar_native_fields` | per function, the field names a serde or prost deserializer references, its type-shaped names and its callers — an identifier is not necessarily a field — [details](#listing-the-fields-a-deserializer-reads) |
@@ -493,9 +497,67 @@ field and of the limits: overloads are merged, and virtual dispatch, reflection
 and calls through native code are not followed. A missing edge is therefore
 never a proof that the call does not happen. Read it before interpreting a slice.
 
+## Bytecode references to a method or a string
+
+`drakkar_dex_xrefs` runs `drakkar <path> --dex-xrefs` with one
+`--dex-xrefs-method` per method target and one `--dex-xrefs-string` per
+substring: the bytecode sites that reference a method — with `hierarchy`, the
+calls dispatched to it through its class hierarchy, virtual and interface
+dispatch included — or a string containing the substring. A Drakkar without the
+mode refuses the option, and its message comes back verbatim in `errors` and in
+the notes.
+
+```text
+drakkar_dex_xrefs {"path": "/corpus/sample.apk", "out_dir": "/cases/2026-11/xrefs",
+                   "methods": ["Lcom/x/Api;->send(Ljava/lang/String;)V"],
+                   "strings": ["http://", "-secret"], "hierarchy": true}
+→ argv: /corpus/sample.apk --dex-xrefs
+        --dex-xrefs-method=Lcom/x/Api;->send(Ljava/lang/String;)V
+        --dex-xrefs-string=http:// --dex-xrefs-string=-secret
+        --dex-xrefs-hierarchy
+        --format=json --json-out=/cases/2026-11/xrefs/report.json
+  result:      input, dexes (dex, dex_sha256), classes_skipped, methods_undecoded,
+               targets[] (kind, target, refs_total, truncated)
+  tails.refs:  every ref whole (dex, dex_sha256, class, method, offset, opcode,
+               match, referenced, value), target
+  tails.errors
+  report_path = /cases/2026-11/xrefs/report.json
+```
+
+| Parameter | |
+|---|---|
+| `path` | required, absolute: one APK or one raw DEX |
+| `methods` | `--dex-xrefs-method`, once per element: `Lcom/x/Y;->name` or `Lcom/x/Y;->name(desc)ret` |
+| `strings` | `--dex-xrefs-string`, once per element: a substring; always passed attached with `=`, so one starting with `-` is never read as an option |
+| `hierarchy` | `--dex-xrefs-hierarchy`: also match the calls dispatched to a method target through its class hierarchy |
+| `max` | `--dex-xrefs-max`: refs Drakkar renders per target; `refs_total` stays exact |
+| `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_callgraph`, timeout class included; `max_rows` cuts the `refs` tail |
+
+At least one target, in `methods` or `strings`, is required: without one the
+server refuses before Drakkar runs. It also checks that a method target is
+shaped `L…;->name`, with no space, that no substring is empty and that `max` is
+not negative, and leaves every other refusal to Drakkar. A parameter left out
+adds no option, so Drakkar's default applies.
+
+The head carries `input`, `dexes` whole, `classes_skipped`, `methods_undecoded`
+and each target without its `refs`; every ref goes whole to the `refs` tail,
+with the `target` it belongs to, cut at `max_rows`. A note gives the exact
+`refs_total` of each target Drakkar cut, and another names each target without
+ref.
+
+**Muninn.** `class`, `method`, `dex` and `dex_sha256` of a ref are those of a
+Muninn `java` anchor on the method holding the reference, so a claim anchored
+there can cite the `observation_id` of the call.
+
+A match named `via_*` is a candidate: it holds only if that dispatch does reach
+the target at run time. Reflection, `invoke-custom` and calls from native code
+escape the mode, so no ref is never a proof that a method or a string is unused.
+`drakkar_legend` with topic `dex_xrefs` prints Drakkar's own definition of every
+field and of the limits.
+
 ## Native code
 
-Thirteen tools read the native side of a sample, nothing executed. `drakkar_native`
+Fourteen tools read the native side of a sample, nothing executed. `drakkar_native`
 is the entry point: it finds every ELF by content, binds the DEX native methods
 to it, and gives the `elfs[].path` the other tools take as `elf`. From there:
 
@@ -504,17 +566,19 @@ to it, and gives the `elfs[].path` the other tools take as `elf`. From there:
   `drakkar_native_fields`, to list the structures read from JSON or protobuf;
 - what refers to an address, with `drakkar_native_xrefs`, and what a block of
   data holds, with `drakkar_native_words` and `drakkar_native_vtables`;
-- who touches a structure field, with `drakkar_native_find`, and how one gets
+- who touches a structure field, with `drakkar_native_find`, which indirect
+  calls go through a slot, with `drakkar_native_vcalls`, and how one gets
   from a function to another across indirect calls, with
   `drakkar_native_async_graph`;
 - the instructions of a function, with `drakkar_native` `listing`, and where a
   value comes from, forwards path by path with `drakkar_native_symex` or
   backwards on all paths at once with `drakkar_native_slice`.
 
-The nine modes that work on addresses of an AArch64 ELF — `drakkar_native_symex`,
+The ten modes that work on addresses of an AArch64 ELF — `drakkar_native_symex`,
 `drakkar_native_xrefs`, `drakkar_native_words`, `drakkar_native_vtables`,
-`drakkar_native_labels`, `drakkar_native_find`, `drakkar_native_slice`,
-`drakkar_native_async_graph` and `drakkar_native_fields` — share their
+`drakkar_native_labels`, `drakkar_native_find`, `drakkar_native_vcalls`,
+`drakkar_native_slice`, `drakkar_native_async_graph` and
+`drakkar_native_fields` — share their
 conventions. Each takes one APK or one raw
 ELF recognised by its magic. The server checks the form of a parameter only — hex
 addresses, list sizes, integers not negative — refuses before Drakkar runs when
@@ -522,8 +586,8 @@ it is wrong, and leaves every other refusal to Drakkar. A parameter left out add
 no option, so Drakkar's default applies. When Drakkar refuses a call and writes no
 report, its message comes back verbatim in `errors` and in the notes; for
 `drakkar_native_words`, `drakkar_native_vtables`, `drakkar_native_labels`,
-`drakkar_native_find`, `drakkar_native_slice`, `drakkar_native_async_graph` and
-`drakkar_native_fields`, a note also says whether that Drakkar lacks the mode
+`drakkar_native_find`, `drakkar_native_vcalls`, `drakkar_native_slice`,
+`drakkar_native_async_graph` and `drakkar_native_fields`, a note also says whether that Drakkar lacks the mode
 itself or only one of its options. A field absent from a report stays absent, and `drakkar_legend` with
 topic `native` defines every field, in one section per mode.
 
@@ -997,6 +1061,57 @@ pointer computed first (`add`, then a load at offset 0) shows as `addr`, not as
 fragment, not in its callers; an offset held in a register, or a copy through
 `memcpy`, escapes the mode; the limits of the code walk apply.
 
+### Pairing indirect calls with their slot
+
+`drakkar_native_vcalls` runs `drakkar <apk> --native --native-vcalls=<elf|*>
+--native-vcalls-slot=<o1,o2,…>` with the filters below: over the whole code of
+an AArch64 ELF, with no execution, Drakkar pairs an 8-byte load at a requested
+offset with the `blr` or `br` that jumps through the loaded register, including
+when the jump sits in an outlined fragment reached by `bl`: `call_addr` is then
+the caller's `bl` and `jump_addr` the fragment's `br`. The mode needs a Drakkar
+later than 0.11.0; an older one refuses the option, and its message comes back
+verbatim in `errors` and in the notes.
+
+```text
+drakkar_native_vcalls {"apk": "/corpus/sample.apk", "out_dir": "/cases/2026-11/vcalls",
+                       "elf": "lib/arm64-v8a/libapp.so", "slots": ["0x18", "-0x8"]}
+→ argv: /corpus/sample.apk --native --native-vcalls=lib/arm64-v8a/libapp.so
+        --native-vcalls-slot=0x18,-0x8
+        --format=json --json-out=/cases/2026-11/vcalls/report.json
+  result.vcalls[]: elf, matches_total, functions_total, truncated, and every other
+                   ELF-level field of the report
+  tails.functions: every function whole (fn_start, fn_end, bound, counts[] {slot,
+                   calls}), elf
+  tails.matches:   every match whole (fn_start, fn_end, call_addr, jump_addr,
+                   mnemonic, target_reg, slot, load_addr, via_fragment,
+                   load_in_fragment, shared, fragment_callers, table_src,
+                   self_src), elf
+  tails.errors
+  report_path = /cases/2026-11/vcalls/report.json
+```
+
+| Parameter | |
+|---|---|
+| `apk` | required, absolute: one APK, or one raw ELF |
+| `elf` | path of the ELF in the APK, or `*`; omitted, `*`: every AArch64 ELF |
+| `slots` | `--native-vcalls-slot`, required: 1 to 16 hex offsets, `0x` optional, a leading `-` allowed; always passed attached with `=`, so a negative offset is never read as an option |
+| `in` | `--native-vcalls-in`: 1 to 64 hex addresses; keep the functions containing one of them |
+| `max` | `--native-vcalls-max`: matches Drakkar renders per ELF; `matches_total`, `functions_total` and `functions[]` stay exact |
+| `fragment_fanout` | `--native-vcalls-fragment-fanout`: callers above which a jump inside a fragment is shared |
+| `out_dir`, `background`, `max_rows`, `timeout_seconds` | as for `drakkar_native_find`, timeout class included; `max_rows` cuts the `functions` and the `matches` tails each |
+
+The head carries every ELF-level field but the `functions` and `matches`
+arrays, which go whole to two tails, each element with its `elf`, both cut at
+`max_rows`. When Drakkar cut the matches (`truncated`), a note gives
+`matches_total` and `functions_total` and recalls the slots, the filters and
+`max`; an ELF with no match gets a note too. `drakkar_legend` with topic
+`native` defines every field in its VCALLS section.
+
+The matches are candidates: an offset alone does not name a table, as every
+table with a method at that offset shares it, and the register state is lost at
+joins, so a load and a jump on either side of a join are not paired. No match
+is therefore not proof that no call goes through the slot.
+
 ### Tracing a value back to its sources
 
 `drakkar_native_slice` runs `drakkar <apk> --native --native-slice=<elf|*>@<fn>
@@ -1280,6 +1395,48 @@ relative path, or a file that cannot be opened, is logged on stderr and leaves
 Muninn off; the server still starts. A Muninn database whose schema version this
 build does not know is refused, by both binaries.
 
+### Sessions and parallel agents
+
+A session belongs to the `mcp-drakkar` process, that is the MCP connection,
+that started it. Several agents can share one `DRAKKAR_MUNINN_DB`, each through
+its own `mcp-drakkar`, and trace in parallel: each has its own sessions, and
+nothing one does adds to, or closes, another's.
+
+At startup each `mcp-drakkar` draws a random owner token (`crypto/rand`, hex).
+It is kept in memory and stored nowhere but in the `owner` column of the
+sessions it holds, next to an `owner_label` for display: the MCP client name and
+version from the initialize request, the PID and the start time, for example
+`Claude/1.2 pid 4242 2026-12-01T08:40:00Z`. The process also keeps its current
+session in memory: `trace_session_start` and `trace_session_resume` set it,
+`trace_session_close` clears it.
+
+- Every Drakkar call is recorded in the current session captured when the call
+  starts. A background job captures it when it is started, writes it to
+  `job.json` as `session_id`, and is recorded in that session when it ends,
+  not in whatever is current then. A job started with no session records
+  nothing, even if a session opens before it ends; a job whose session was
+  closed before it ended records nothing, and its envelope says so.
+- `trace_session_start` closes the session this process had open, if any, and
+  never another process's.
+- `trace_claim` and `trace_retract` always write to the caller's current
+  session and take no `session_id`; a claim citing an observation or a claim of
+  another session is refused.
+- `trace_export` and `trace_export_annotations` read any session by
+  `session_id`.
+
+The owner token is lost when the process ends. After a restart,
+`trace_session_resume {session_id}` makes an open session the new process's
+current one. A session held by another owner is refused, as the server cannot
+tell whether that process is still alive; `force` takes it over, and the former
+owner can no longer write to it. A closed session cannot be resumed.
+
+**Migration.** Schema version 2 adds `owner` and `owner_label` to `sessions`
+and drops the unique index that allowed one open session per database. The
+first `mcp-drakkar` to open a version-1 database migrates it, in one
+transaction; `drakkar-muninn` refuses a version-1 database until then. Sessions
+created before have an empty owner: they stay readable and exportable, and must
+be resumed with `trace_session_resume`, no `force` needed, to be written to.
+
 Then serve it:
 
 ```sh
@@ -1301,7 +1458,7 @@ cannot reach it through DNS rebinding.
 
 | Table | Holds | Written by |
 |---|---|---|
-| `sessions` | `id`, `title`, `created_at`, `closed_at`; one active at a time | `trace_session_start`, `trace_session_close` |
+| `sessions` | `id`, `title`, `created_at`, `closed_at`, `owner` (the token of the process that may write to it, never exported), `owner_label`; several may be open at once | `trace_session_start`, `trace_session_resume`, `trace_session_close` |
 | `observations` | one Drakkar call: `tool`, `job_id`, exact `argv`, `drakkar_version`, `server_version`, `exit_code`, `complete`, `timed_out`, `cancelled`, `out_dir`, `report_path`, `envelope_sha256`, `report_sha256` | the server, after `envelope.json` is written |
 | `observation_inputs` | `path` and `sha256` of each argv element that names an existing regular file outside `out_dir` | the server |
 | `claims` | `text`, `kind`, optional `confidence` | `trace_claim`, `trace_retract` |
@@ -1313,11 +1470,13 @@ cannot reach it through DNS rebinding.
 
 Every id is a UUID v4. Every hash is a whole SHA-256, computed by streaming the
 file. Observations, claims, citations, anchors and triples are never updated or
-deleted — SQLite triggers refuse it — and a session can only be closed, once.
+deleted — SQLite triggers refuse it — and a session can only be closed, once,
+or handed to another owner while open.
 
-An observation is recorded only while a session is active; a call made with no
-session active is not recorded, and says nothing about it. Its inputs are the
-argv elements, or the values of `--flag=value` elements, that are absolute paths
+An observation is recorded only in the session current when the call started;
+a call made with no session is not recorded, and says nothing about it. Its
+inputs are the argv elements, or the values of `--flag=value` elements, that
+are absolute paths
 to existing regular files outside the call's `out_dir`; `argv[0]`, the engine,
 is identified by `drakkar_version` instead. `envelope.json` is hashed as
 written, before `observation_id` is added to the answer, so the file on disk
@@ -1335,9 +1494,10 @@ Claim kinds and what each must cite:
 | `hypothesis` | nothing |
 | `retraction` | exactly one claim in `derives_from`: the one it withdraws; no anchor |
 
-A claim is refused, with every violation listed and nothing stored, when no
-session is active; when a cited id does not exist or belongs to another session;
-when an id is cited twice; when its kind's rule above is broken; or when an
+A claim is refused, with every violation listed and nothing stored, when the
+caller has no open session of its own; when a cited id does not exist or
+belongs to another session; when an id is cited twice; when its kind's rule
+above is broken; or when an
 anchor breaks its schema, names an observation that is unknown or from another
 session, or names a sample that is not a file input of that observation (see
 Anchor hashes below). A claim can only cite claims that already exist, so the graph is
@@ -1375,14 +1535,16 @@ retracted at most once.
 
 | Tool | |
 |---|---|
-| `trace_session_start {title}` | opens a session and makes it active, closing the one before |
-| `trace_session_close {}` | closes the active session |
+| `trace_session_start {title}` | opens a session and makes it this process's current one, closing this process's previous one; answers with `session_id`, `title` and `owner_label` |
+| `trace_session_resume {session_id, force?}` | makes an open session this process's current one, after a restart or for a session created before owners; `force` takes over a session held by another process |
+| `trace_session_close {}` | closes this process's current session |
 | `trace_claim {text, kind, confidence?, supports[], derives_from[], anchors[], triples[]}` | records a claim, or refuses it with every violation |
 | `trace_retract {claim_id, reason}` | records the retraction of a claim |
 | `trace_export {session_id?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 | `trace_export_annotations {session_id?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 
-`session_id` omitted means the active session.
+`session_id` omitted means this process's current session. Any session can be
+exported, whoever holds it.
 
 ### Command line and HTTP
 
@@ -1397,14 +1559,15 @@ and use the same export code as the `trace_*` tools.
 
 | Route | |
 |---|---|
-| `GET /api/sessions` | every session with its counts |
+| `GET /api/sessions` | every session with its counts and `owner_label` |
 | `GET /api/sessions/{id}/graph` | `observations`, `claims`, `edges` (`from`, `to`, `type`: `supports`, `derives` or `retracts`), `anchors`, `triples` |
 | `GET /api/sessions/{id}/export` | the full export |
 | `GET /api/sessions/{id}/annotations` | the annotations export |
 | `GET /api/observations/{id}` | the observation and its `envelope.json`, read from `out_dir`, with `integrity`: `ok`, `missing` (the file is gone) or `mismatch` (its SHA-256 is no longer the recorded one) |
 
 JSON only, errors as `{"error": "…"}`, and no route writes. `/` serves the UI,
-embedded in the binary with no external resource: the session list, the claim
+embedded in the binary with no external resource: the session list, with the
+`owner_label` of each session and every open one marked active, the claim
 graph in layers (observations at the bottom, claims above by depth, conclusions
 on top), the details of a claim or observation on click, a filterable table of
 triples, and a legend of every kind, edge, status, integrity and origin value.
@@ -1414,9 +1577,10 @@ WebSocket or server-sent events. It refreshes in two ways:
 
 - **Live**, the header switch, on by default; its state is remembered by the
   browser. Every 2 s, while the tab is visible, the page asks
-  `GET /api/sessions`. It redraws the session list only when an `id`, a count
-  or `closed_at` changed, and reloads the selected session's graph only when
-  that session's counts changed. The selected session, tab, triple filter,
+  `GET /api/sessions`. It redraws the session list only when an `id`, a count,
+  `closed_at` or `owner_label` changed, and reloads the selected session's
+  graph only when that session's counts changed. The selected session, tab,
+  triple filter,
   selected node and its details, and the scroll positions of the graph and the
   table are kept. New claims and observations are highlighted for about 3 s.
   The header shows `Live · updated hh:mm:ss`; on an error the message goes to

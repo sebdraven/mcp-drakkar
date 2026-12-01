@@ -43,11 +43,13 @@ Read stderr and notes before the numbers. A non-zero exit code or a non-zero fai
 
 drakkar.complete is true only when drakkar exited 0, did not time out, was not cancelled and its stdout was not cut. complete=false means partial output, whatever the files look like: a report list that is a prefix of the batch, a rows.json written from half a stdout. rows.json and lines.json carry the same complete flag.
 
-Any call that may run past a minute — a bulk directory, drakkar_diff_matrix, drakkar_diff_dex, drakkar_diff_explain, drakkar_decompile, drakkar_dart_snapshot, drakkar_native_strings, drakkar_bundle, drakkar_scan, drakkar_native with disasm, drakkar_native_symex, drakkar_native_xrefs, drakkar_native_words, drakkar_native_vtables, drakkar_native_labels, drakkar_native_find, drakkar_native_slice, drakkar_native_async_graph, drakkar_native_fields, drakkar_callgraph — should pass background=true with an out_dir: a client or bridge that gives up on a request cancels it, and drakkar with it. The call then answers at once with a job_id; drakkar_job_status gives the state and, once the job has ended, the envelope. At most DRAKKAR_MAX_JOBS jobs run at once. Every call that ran drakkar leaves envelope.json in its output directory, the whole envelope: the on-disk record of what the call gave, even when the answer never reached the client.
+Any call that may run past a minute — a bulk directory, drakkar_diff_matrix, drakkar_diff_dex, drakkar_diff_explain, drakkar_decompile, drakkar_dart_snapshot, drakkar_native_strings, drakkar_bundle, drakkar_scan, drakkar_native with disasm, drakkar_native_symex, drakkar_native_xrefs, drakkar_native_words, drakkar_native_vtables, drakkar_native_labels, drakkar_native_find, drakkar_native_vcalls, drakkar_native_slice, drakkar_native_async_graph, drakkar_native_fields, drakkar_callgraph, drakkar_dex_xrefs — should pass background=true with an out_dir: a client or bridge that gives up on a request cancels it, and drakkar with it. The call then answers at once with a job_id; drakkar_job_status gives the state and, once the job has ended, the envelope. At most DRAKKAR_MAX_JOBS jobs run at once. Every call that ran drakkar leaves envelope.json in its output directory, the whole envelope: the on-disk record of what the call gave, even when the answer never reached the client.
 
 Flags with a Drakkar default are omitted unless you set them, so Drakkar decides. SHA-256 values are never truncated, here or anywhere in the output.
 
-When Muninn, the reasoning record, is on (DRAKKAR_MUNINN_DB), call trace_session_start at the start of an analysis: every Drakkar call is then recorded by the server as an observation, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.`
+When Muninn, the reasoning record, is on (DRAKKAR_MUNINN_DB), call trace_session_start at the start of an analysis: every Drakkar call of this connection is then recorded by the server as an observation of that session, and its envelope carries the observation_id. Record each intermediate result with trace_claim, citing those observation_id values in supports, or earlier claim_id values in derives_from; withdraw a claim with trace_retract, never by restating it.
+
+A session belongs to the server process, that is the MCP connection, that started it: several agents can trace in parallel on the same database, each in its own session, and nothing one does adds to or closes another's. A background job is recorded in the session it was started in, and in none if it was started without one. After a restart of the server, trace_session_resume makes an open session this connection's again; so does it for a session created before sessions had owners, which must be resumed to be written to.`
 
 type registry struct{ svc *service.Service }
 
@@ -66,10 +68,11 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"These texts are where a metric's limits are stated — that orphan means unreferenced from code and not unused, that the near-class threshold is a parameter of the tool and not a published empirical value — so read the legend before interpreting a number from the matching mode. " +
 			"Topic native defines invalid_paths, invalid_paths_count and opaque_dead_code as drakkar_native reports them, and, with a Drakkar that has --native-symex, every field, status and expression form of drakkar_native_symex in its SYMEX section, and, with a Drakkar that has --native-xrefs, every field, kind and limit of drakkar_native_xrefs in its XREFS section, " +
 			"and, with a Drakkar that has the mode, every field and limit of drakkar_native_words in its WORDS section, of drakkar_native_vtables in its VTABLES section and of drakkar_native_labels in its LABELS section, " +
-			"and of drakkar_native_find in its FIND section, of drakkar_native_slice in its SLICE section, of drakkar_native_async_graph in its ASYNC_GRAPH section and of drakkar_native_fields in its FIELDS section. " +
+			"and of drakkar_native_find in its FIND section, of drakkar_native_vcalls in its VCALLS section, of drakkar_native_slice in its SLICE section, of drakkar_native_async_graph in its ASYNC_GRAPH section and of drakkar_native_fields in its FIELDS section. " +
 			"Topic dart_snapshot defines heuristic, the values of layout_source, the keys of rejected and the calibration outcomes as drakkar_dart_snapshot reports them; it needs Drakkar 0.5.0. " +
 			"Topic native_strings defines boundary, encoding, every summary counter, xrefs, crates and the cryptographic constants as drakkar_native_strings reports them; it needs Drakkar 0.6.0. " +
 			"Topic callgraph defines every field and limit of drakkar_callgraph: what an edge is, which calls the graph does not resolve, and what overloads_merged and frontier_remaining mean; it needs a Drakkar that has --callgraph, and the operand in argv is a placeholder. " +
+			"Topic dex_xrefs defines every field, match kind and limit of drakkar_dex_xrefs; it needs a Drakkar that has --dex-xrefs. " +
 			"Reads no sample.",
 	}, r.legend)
 
@@ -172,6 +175,16 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"A refusal from Drakkar, an unknown option or an invalid argument, comes back verbatim in errors and in the notes. drakkar_legend with topic native defines every field in its FIND section." +
 			backgroundSentence,
 	}, r.nativeFind)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "drakkar_native_vcalls",
+		Description: "Over the whole code of an AArch64 ELF in an APK or of one raw ELF, with no execution, the indirect calls through a slot: Drakkar pairs an 8-byte load at a requested offset with the blr or br that jumps through the loaded register, including when the jump sits in an outlined fragment reached by bl, call_addr being then the caller's bl and jump_addr the fragment's br; per-function counts by slot, and per match where the table pointer (table_src) and the object (self_src) were read, when Drakkar saw it. " +
+			"slots is required, 1 to 16 hex offsets, a leading - allowed; elf names the ELF, or * (the default) takes every AArch64 ELF; in lists 1 to 64 hex addresses, keeping the functions containing one; max caps the matches per ELF in Drakkar; fragment_fanout sets the callers above which a jump inside a fragment is shared; each one left out adds no option, so Drakkar's default applies. " +
+			"The head is one entry per ELF with every ELF-level field of the report as is (elf, matches_total, functions_total, truncated and any other); the functions tail holds every function whole with its counts, and the matches tail every match whole (call_addr, jump_addr, mnemonic, target_reg, slot, load_addr, via_fragment, load_in_fragment, shared, fragment_callers, table_src, self_src), each with its elf, both cut at max_rows; errors comes back as is; a note gives the exact totals and recalls the filters when Drakkar cut the matches, and another says when an ELF has no match. " +
+			"The matches are candidates: an offset alone does not name a table, as every table with a method at that offset shares it, and the register state is lost at joins, so a load and a jump on either side of a join are not paired and no match is not proof that no call goes through the slot. " +
+			"Needs a Drakkar later than 0.11.0; an older one refuses the option with a message that comes back as is in errors and in the notes. drakkar_legend with topic native defines every field in its VCALLS section." +
+			backgroundSentence,
+	}, r.nativeVcalls)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "drakkar_native_slice",
@@ -340,6 +353,16 @@ func Register(s *mcp.Server, svc *service.Service) {
 	}, r.callgraph)
 
 	mcp.AddTool(s, &mcp.Tool{
+		Name: "drakkar_dex_xrefs",
+		Description: "The bytecode sites, with no execution, that reference a method or a string in an APK or raw DEX: for a method target, the invoke-* instructions calling it, and with hierarchy also the calls dispatched to it through its class hierarchy, virtual and interface dispatch included; for a string target, the instructions referencing a string that contains the substring. " +
+			"methods lists method targets Lcom/x/Y;->name or Lcom/x/Y;->name(desc)ret, strings lists substrings, and at least one target is required; each target goes as its own option, attached with =, so a substring starting with - is never read as an option; hierarchy and max (refs per target, capped in Drakkar) are omitted unless set, so that Drakkar's default applies. " +
+			"The head is input, dexes whole (dex, dex_sha256), classes_skipped, methods_undecoded, and targets reduced to kind, target, refs_total and truncated; the refs tail holds every ref whole (dex, dex_sha256, class, method, offset, opcode, match, referenced, value), each with the target it belongs to, cut at max_rows; errors comes back as is; a note gives the exact total of each target Drakkar cut, and another names each target without ref. " +
+			"class, method, dex and dex_sha256 of a ref are those of a Muninn java anchor on the method holding the reference, so a claim anchored there can cite this call's observation_id. A match named via_* is a candidate: it holds only if that dispatch does reach the target at run time. Reflection, invoke-custom and calls from native code escape the mode, so no ref is not proof that a method or a string is unused. " +
+			"A refusal from Drakkar, an unknown option or an invalid argument, comes back verbatim in errors and in the notes. Read drakkar_legend with topic dex_xrefs before interpreting the refs." +
+			backgroundSentence,
+	}, r.dexXrefs)
+
+	mcp.AddTool(s, &mcp.Tool{
 		Name: "drakkar_diff_dex",
 		Description: "Compare two DEX or APK by opcode fingerprint, to answer whether they come from the same source tree despite package renaming and ProGuard: only the mnemonic sequence of each method is kept. " +
 			"It is blind to operands by construction, so two builds differing only in a C2 endpoint look identical here — pair it with drakkar_diff_explain and drakkar_diff_strings. " +
@@ -434,7 +457,7 @@ func Register(s *mcp.Server, svc *service.Service) {
 			"No envelope: drakkar_job_status gives that for one job. Jobs from an earlier server process are not listed; their job.json in out_dir is.",
 	}, r.jobList)
 
-	registerTrace(s, svc.Muninn())
+	registerTrace(s, svc)
 }
 
 // run sends every call that invokes drakkar through Service.Do, which writes
@@ -511,6 +534,12 @@ func (r *registry) nativeLabels(ctx context.Context, _ *mcp.CallToolRequest, in 
 func (r *registry) nativeFind(ctx context.Context, _ *mcp.CallToolRequest, in service.NativeFindInput) (*mcp.CallToolResult, *service.Envelope, error) {
 	return r.run(ctx, service.Call{Tool: "drakkar_native_find", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
 		return r.svc.NativeFind(ctx, in)
+	})
+}
+
+func (r *registry) nativeVcalls(ctx context.Context, _ *mcp.CallToolRequest, in service.NativeVcallsInput) (*mcp.CallToolResult, *service.Envelope, error) {
+	return r.run(ctx, service.Call{Tool: "drakkar_native_vcalls", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
+		return r.svc.NativeVcalls(ctx, in)
 	})
 }
 
@@ -617,6 +646,12 @@ func (r *registry) probeAPI(ctx context.Context, _ *mcp.CallToolRequest, in serv
 func (r *registry) callgraph(ctx context.Context, _ *mcp.CallToolRequest, in service.CallgraphInput) (*mcp.CallToolResult, *service.Envelope, error) {
 	return r.run(ctx, service.Call{Tool: "drakkar_callgraph", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
 		return r.svc.Callgraph(ctx, in)
+	})
+}
+
+func (r *registry) dexXrefs(ctx context.Context, _ *mcp.CallToolRequest, in service.DexXrefsInput) (*mcp.CallToolResult, *service.Envelope, error) {
+	return r.run(ctx, service.Call{Tool: "drakkar_dex_xrefs", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
+		return r.svc.DexXrefs(ctx, in)
 	})
 }
 

@@ -135,7 +135,7 @@ func TestAnnotationsLeaveOutRetractionsAndClaimsWithoutAnchor(t *testing.T) {
 	anchored := claim(t, s, ClaimInput{Text: "JNI_OnLoad registers the natives", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{nativeAnchor(obs, "0x1a2b0")}})
 	kept := claim(t, s, ClaimInput{Text: "the receiver starts the service", Kind: KindInference, Supports: []string{obs}, Confidence: "medium", Anchors: []AnchorInput{javaAnchor(obs)}})
 	claim(t, s, ClaimInput{Text: "no anchor here", Kind: KindInference, DerivesFrom: []string{kept.ID}})
-	if _, err := s.Retract(ctx, anchored.ID, "wrong function"); err != nil {
+	if _, err := s.Retract(ctx, testOwner, sessionOf(s), anchored.ID, "wrong function"); err != nil {
 		t.Fatal(err)
 	}
 

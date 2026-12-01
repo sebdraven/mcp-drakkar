@@ -71,7 +71,7 @@ func (s *Service) Version(ctx context.Context, _ VersionInput) (*Envelope, error
 
 // LegendInput selects which legend to print.
 type LegendInput struct {
-	Topic string `json:"topic" jsonschema:"one of manifest, cert, dating, assets, entries, resources, api_surface, diff_dex, diff_strings, diff_explain, diff_matrix, disasm, decompile, bundle, native, dart_snapshot, native_strings, callgraph"`
+	Topic string `json:"topic" jsonschema:"one of manifest, cert, dating, assets, entries, resources, api_surface, diff_dex, diff_strings, diff_explain, diff_matrix, disasm, decompile, bundle, native, dart_snapshot, native_strings, callgraph, dex_xrefs"`
 }
 
 // Legend prints Drakkar's own legend for a mode. These texts are what keeps a
@@ -114,6 +114,8 @@ func (s *Service) Legend(ctx context.Context, in LegendInput) (*Envelope, error)
 	case "callgraph":
 		args.Value("--callgraph", legendPlaceholder)
 		note = legendPlaceholderNote
+	case "dex_xrefs":
+		args.Switch("--dex-xrefs")
 	case "diff_dex":
 		args.Pair("--diff-dex", legendPlaceholder, legendPlaceholder)
 		note = legendPlaceholderNote
@@ -127,7 +129,7 @@ func (s *Service) Legend(ctx context.Context, in LegendInput) (*Envelope, error)
 		args.Value("--diff-matrix", legendPlaceholder)
 		note = legendPlaceholderNote
 	default:
-		return nil, fmt.Errorf("topic %q is not one of manifest, cert, dating, assets, entries, resources, api_surface, diff_dex, diff_strings, diff_explain, diff_matrix, disasm, decompile, bundle, native, dart_snapshot, native_strings, callgraph", in.Topic)
+		return nil, fmt.Errorf("topic %q is not one of manifest, cert, dating, assets, entries, resources, api_surface, diff_dex, diff_strings, diff_explain, diff_matrix, disasm, decompile, bundle, native, dart_snapshot, native_strings, callgraph, dex_xrefs", in.Topic)
 	}
 
 	env, res, err := s.invokeIn(ctx, "", 30*time.Second, args)

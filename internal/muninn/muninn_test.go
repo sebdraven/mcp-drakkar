@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -32,12 +33,25 @@ func openTest(t *testing.T) *Store {
 	return s
 }
 
+// testOwner is the server process the helpers write as.
+const testOwner = "test-owner"
+
+// current holds, per test store, the session start last opened for testOwner.
+var current sync.Map
+
+func sessionOf(s *Store) string {
+	v, _ := current.Load(s)
+	id, _ := v.(string)
+	return id
+}
+
 func start(t *testing.T, s *Store, title string) *Session {
 	t.Helper()
-	sess, _, err := s.StartSession(context.Background(), title)
+	sess, _, err := s.StartSession(context.Background(), testOwner, "test", title)
 	if err != nil {
 		t.Fatal(err)
 	}
+	current.Store(s, sess.ID)
 	return sess
 }
 
@@ -84,6 +98,8 @@ func observeAs(t *testing.T, s *Store, serverVersion string, contents ...[]byte)
 		sums = append(sums, h)
 	}
 	id, err := s.RecordObservation(context.Background(), ObservationInput{
+		Owner:          testOwner,
+		SessionID:      sessionOf(s),
 		Tool:           "drakkar_strings",
 		Argv:           argv,
 		DrakkarVersion: "drakkar 0.9.0",
@@ -100,7 +116,7 @@ func observeAs(t *testing.T, s *Store, serverVersion string, contents ...[]byte)
 
 func claim(t *testing.T, s *Store, in ClaimInput) *Claim {
 	t.Helper()
-	c, err := s.AddClaim(context.Background(), in)
+	c, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), in)
 	if err != nil {
 		t.Fatalf("claim %+v refused: %v", in, err)
 	}
@@ -148,7 +164,7 @@ func TestFactNeedsAnObservation(t *testing.T) {
 	obs := observe(t, s)
 	ctx := context.Background()
 
-	_, err := s.AddClaim(ctx, ClaimInput{Text: "the APK requests SEND_SMS", Kind: KindFact})
+	_, err := s.AddClaim(ctx, testOwner, sessionOf(s), ClaimInput{Text: "the APK requests SEND_SMS", Kind: KindFact})
 	refused(t, err, "kind=fact must cite at least one observation")
 
 	c := claim(t, s, ClaimInput{Text: "the APK requests SEND_SMS", Kind: KindFact, Supports: []string{obs}, Confidence: "high"})
@@ -162,7 +178,7 @@ func TestFactCannotRestOnClaimsAlone(t *testing.T) {
 	start(t, s, "a")
 	obs := observe(t, s)
 	base := claim(t, s, ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}})
-	_, err := s.AddClaim(context.Background(), ClaimInput{Text: "y", Kind: KindFact, DerivesFrom: []string{base.ID}})
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "y", Kind: KindFact, DerivesFrom: []string{base.ID}})
 	refused(t, err, "kind=fact must cite at least one observation")
 }
 
@@ -173,7 +189,7 @@ func TestInferenceAndConclusionNeedSupportOrDerivation(t *testing.T) {
 	base := claim(t, s, ClaimInput{Text: "base", Kind: KindFact, Supports: []string{obs}})
 
 	for _, kind := range []string{KindInference, KindConclusion} {
-		_, err := s.AddClaim(context.Background(), ClaimInput{Text: "t", Kind: kind})
+		_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "t", Kind: kind})
 		refused(t, err, "kind="+kind+" must cite at least one observation in supports or one claim in derives_from")
 		claim(t, s, ClaimInput{Text: "from an observation", Kind: kind, Supports: []string{obs}})
 		claim(t, s, ClaimInput{Text: "from a claim", Kind: kind, DerivesFrom: []string{base.ID}})
@@ -189,32 +205,47 @@ func TestHypothesisMayCiteNothing(t *testing.T) {
 func TestKindConfidenceAndTextAreChecked(t *testing.T) {
 	s := openTest(t)
 	start(t, s, "a")
-	_, err := s.AddClaim(context.Background(), ClaimInput{Text: "  ", Kind: "guess", Confidence: "certain"})
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "  ", Kind: "guess", Confidence: "certain"})
 	refused(t, err, "text is empty", `kind "guess"`, `confidence "certain"`)
 }
 
-func TestClaimNeedsAnActiveSession(t *testing.T) {
+func TestClaimNeedsAnOpenSessionOfItsOwner(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if _, err := s.AddClaim(ctx, ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrNoActiveSession) {
-		t.Errorf("no session ever: err = %v", err)
+	if _, err := s.AddClaim(ctx, testOwner, "", ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrNoActiveSession) {
+		t.Errorf("no session: err = %v", err)
 	}
-	start(t, s, "a")
-	if _, err := s.CloseSession(ctx); err != nil {
+	sess := start(t, s, "a")
+	if _, err := s.AddClaim(ctx, "another-owner", sess.ID, ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrNotOwner) {
+		t.Errorf("another owner: err = %v", err)
+	}
+	if _, err := s.AddClaim(ctx, "", sess.ID, ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrNotOwner) {
+		t.Errorf("no owner: err = %v", err)
+	}
+	if _, err := s.CloseSession(ctx, "another-owner", sess.ID); !errors.Is(err, ErrNotOwner) {
+		t.Errorf("closing another owner's session: err = %v", err)
+	}
+	if _, err := s.CloseSession(ctx, testOwner, sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddClaim(ctx, ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrNoActiveSession) {
+	if _, err := s.AddClaim(ctx, testOwner, sess.ID, ClaimInput{Text: "x", Kind: KindHypothesis}); !errors.Is(err, ErrSessionClosed) {
 		t.Errorf("session closed: err = %v", err)
 	}
-	if _, err := s.CloseSession(ctx); !errors.Is(err, ErrNoActiveSession) {
-		t.Errorf("closing with none active: err = %v", err)
+	if _, err := s.Retract(ctx, testOwner, sess.ID, "nope", "x"); !errors.Is(err, ErrSessionClosed) {
+		t.Errorf("retraction in a closed session: err = %v", err)
+	}
+	if _, err := s.CloseSession(ctx, testOwner, sess.ID); !errors.Is(err, ErrSessionClosed) {
+		t.Errorf("closing twice: err = %v", err)
+	}
+	if _, err := s.CloseSession(ctx, testOwner, ""); !errors.Is(err, ErrNoActiveSession) {
+		t.Errorf("closing with no session: err = %v", err)
 	}
 }
 
 func TestUnknownIdsAreRefused(t *testing.T) {
 	s := openTest(t)
 	start(t, s, "a")
-	_, err := s.AddClaim(context.Background(), ClaimInput{
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{
 		Text:        "x",
 		Kind:        KindInference,
 		Supports:    []string{"00000000-0000-4000-8000-000000000000"},
@@ -230,7 +261,7 @@ func TestIdsOfAnotherSessionAreRefused(t *testing.T) {
 	c := claim(t, s, ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}})
 	start(t, s, "second")
 
-	_, err := s.AddClaim(context.Background(), ClaimInput{
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{
 		Text:        "y",
 		Kind:        KindInference,
 		Supports:    []string{obs},
@@ -247,7 +278,7 @@ func TestDuplicateCitationIsRefused(t *testing.T) {
 	s := openTest(t)
 	start(t, s, "a")
 	obs := observe(t, s)
-	_, err := s.AddClaim(context.Background(), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs, obs}})
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs, obs}})
 	refused(t, err, "supports[1]: observation "+obs+" is cited twice")
 }
 
@@ -271,7 +302,7 @@ func TestAnchors(t *testing.T) {
 		{"resource", resourceAnchor(obs)},
 	}
 	for _, tc := range accepted {
-		if _, err := s.AddClaim(context.Background(), ClaimInput{Text: tc.name, Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{tc.anchor}}); err != nil {
+		if _, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: tc.name, Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{tc.anchor}}); err != nil {
 			t.Errorf("%s: refused: %v", tc.name, err)
 		}
 	}
@@ -303,7 +334,7 @@ func TestAnchors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := s.AddClaim(context.Background(), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{tc.anchor}})
+			_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{tc.anchor}})
 			refused(t, err, "anchors[0]: ", tc.want)
 		})
 	}
@@ -315,7 +346,7 @@ var (
 )
 
 func anchored(s *Store, obs string, a AnchorInput) (*Claim, error) {
-	return s.AddClaim(context.Background(), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{a}})
+	return s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{a}})
 }
 
 // verified returns the hashes_verified of the one anchor of a claim, as Export
@@ -464,7 +495,7 @@ func TestRefusalListsEveryViolationAndStoresNothing(t *testing.T) {
 	obs := observe(t, s)
 	bad := nativeAnchor(obs, "0x10")
 	bad.ELFSHA256 = ""
-	_, err := s.AddClaim(context.Background(), ClaimInput{
+	_, err := s.AddClaim(context.Background(), testOwner, sessionOf(s), ClaimInput{
 		Text:    "x",
 		Kind:    KindFact,
 		Anchors: []AnchorInput{bad},
@@ -490,7 +521,7 @@ func TestRetraction(t *testing.T) {
 	ctx := context.Background()
 	c := claim(t, s, ClaimInput{Text: "the loader is packed", Kind: KindFact, Supports: []string{obs}})
 
-	r, err := s.Retract(ctx, c.ID, "the entropy was measured on the wrong entry")
+	r, err := s.Retract(ctx, testOwner, sessionOf(s), c.ID, "the entropy was measured on the wrong entry")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,15 +544,15 @@ func TestRetraction(t *testing.T) {
 		t.Errorf("the retraction itself = %+v", got)
 	}
 
-	_, err = s.Retract(ctx, c.ID, "again")
+	_, err = s.Retract(ctx, testOwner, sessionOf(s), c.ID, "again")
 	refused(t, err, "is already retracted by "+r.ID)
-	_, err = s.Retract(ctx, r.ID, "undo")
+	_, err = s.Retract(ctx, testOwner, sessionOf(s), r.ID, "undo")
 	refused(t, err, "is itself a retraction")
 
 	other := claim(t, s, ClaimInput{Text: "other", Kind: KindHypothesis})
-	_, err = s.AddClaim(ctx, ClaimInput{Text: "both", Kind: KindRetraction, DerivesFrom: []string{other.ID, c.ID}})
+	_, err = s.AddClaim(ctx, testOwner, sessionOf(s), ClaimInput{Text: "both", Kind: KindRetraction, DerivesFrom: []string{other.ID, c.ID}})
 	refused(t, err, "must name exactly the one claim it retracts")
-	_, err = s.AddClaim(ctx, ClaimInput{Text: "with an anchor", Kind: KindRetraction, DerivesFrom: []string{other.ID}, Anchors: []AnchorInput{resourceAnchor(obs)}})
+	_, err = s.AddClaim(ctx, testOwner, sessionOf(s), ClaimInput{Text: "with an anchor", Kind: KindRetraction, DerivesFrom: []string{other.ID}, Anchors: []AnchorInput{resourceAnchor(obs)}})
 	refused(t, err, "kind=retraction carries no anchor")
 }
 
@@ -546,26 +577,29 @@ func TestStoredRowsAreImmutable(t *testing.T) {
 	}
 }
 
-func TestOnlyOneSessionIsActive(t *testing.T) {
+func TestStartClosesOnlyTheOwnersPreviousSession(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	first, closed, err := s.StartSession(ctx, "first")
+	first, closed, err := s.StartSession(ctx, testOwner, "test", "first")
 	if err != nil || closed != nil {
 		t.Fatalf("first: closed=%v err=%v", closed, err)
 	}
-	second, closed, err := s.StartSession(ctx, "second")
+	second, closed, err := s.StartSession(ctx, testOwner, "test", "second")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if closed == nil || closed.ID != first.ID || closed.ClosedAt == "" {
 		t.Errorf("starting a session closed %+v, want %s", closed, first.ID)
 	}
-	active, err := s.ActiveSession(ctx)
-	if err != nil || active.ID != second.ID {
+	active, err := s.ActiveSessions(ctx)
+	if err != nil || len(active) != 1 || active[0].ID != second.ID || active[0].OwnerLabel != "test" {
 		t.Errorf("active = %+v, err %v", active, err)
 	}
-	if _, _, err := s.StartSession(ctx, "  "); err == nil {
+	if _, _, err := s.StartSession(ctx, testOwner, "test", "  "); err == nil {
 		t.Error("an empty title was accepted")
+	}
+	if _, _, err := s.StartSession(ctx, "", "test", "no owner"); err == nil {
+		t.Error("a session without owner was started")
 	}
 	list, err := s.Sessions(ctx)
 	if err != nil || len(list) != 2 || list[0].ClosedAt == "" || list[1].ClosedAt != "" {
@@ -613,6 +647,8 @@ func TestObservationHashesItsFiles(t *testing.T) {
 
 	argv := []string{engine, apk, "--native-dex=" + dex, inside, base, filepath.Join(base, "missing.apk"), "relative.apk", "--native", apk}
 	id, err := s.RecordObservation(context.Background(), ObservationInput{
+		Owner:          testOwner,
+		SessionID:      sessionOf(s),
 		Tool:           "drakkar_native",
 		Argv:           argv,
 		DrakkarVersion: "drakkar 0.9.0",
@@ -702,13 +738,16 @@ func TestReadOnlyStoreRefusesEveryWrite(t *testing.T) {
 	defer r.Close()
 	ctx := context.Background()
 
-	if _, _, err := r.StartSession(ctx, "b"); !errors.Is(err, ErrReadOnly) {
+	if _, _, err := r.StartSession(ctx, testOwner, "test", "b"); !errors.Is(err, ErrReadOnly) {
 		t.Errorf("StartSession: %v", err)
 	}
-	if _, err := r.CloseSession(ctx); !errors.Is(err, ErrReadOnly) {
+	if _, err := r.CloseSession(ctx, testOwner, sessionOf(w)); !errors.Is(err, ErrReadOnly) {
 		t.Errorf("CloseSession: %v", err)
 	}
-	if _, err := r.AddClaim(ctx, ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}}); !errors.Is(err, ErrReadOnly) {
+	if _, err := r.ResumeSession(ctx, testOwner, "test", sessionOf(w), true); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("ResumeSession: %v", err)
+	}
+	if _, err := r.AddClaim(ctx, testOwner, sessionOf(w), ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}}); !errors.Is(err, ErrReadOnly) {
 		t.Errorf("AddClaim: %v", err)
 	}
 	if _, err := r.RecordObservation(ctx, ObservationInput{}); !errors.Is(err, ErrReadOnly) {
