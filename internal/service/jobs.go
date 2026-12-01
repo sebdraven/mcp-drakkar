@@ -49,10 +49,15 @@ type JobInfo struct {
 	FinishedAt string   `json:"finished_at,omitempty"`
 	Complete   *bool    `json:"complete,omitempty"`
 	Error      string   `json:"error,omitempty"`
+
+	// SessionID is the Muninn session the job is recorded in, captured when it
+	// started; "" when it started with no session.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 type job struct {
 	info      JobInfo
+	trace     traceTarget
 	started   time.Time
 	finished  time.Time
 	env       *Envelope
@@ -72,7 +77,7 @@ func newJobs(limit int) *jobs {
 	return &jobs{limit: limit, byID: map[string]*job{}}
 }
 
-func (r *jobs) add(tool, outDir string, cancel context.CancelFunc) (*job, error) {
+func (r *jobs) add(tool, outDir string, target traceTarget, cancel context.CancelFunc) (*job, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	running := 0
@@ -96,7 +101,9 @@ func (r *jobs) add(tool, outDir string, cancel context.CancelFunc) (*job, error)
 			OutDir:    outDir,
 			State:     JobRunning,
 			StartedAt: now.UTC().Format(time.RFC3339Nano),
+			SessionID: target.session,
 		},
+		trace:   target,
 		started: now,
 		cancel:  cancel,
 		done:    make(chan struct{}),
@@ -206,7 +213,7 @@ func (r *jobs) status(j *job) *JobView {
 	return st
 }
 
-func (s *Service) startJob(ctx context.Context, c Call, fn func(context.Context) (*Envelope, error)) (*Envelope, error) {
+func (s *Service) startJob(ctx context.Context, c Call, target traceTarget, fn func(context.Context) (*Envelope, error)) (*Envelope, error) {
 	if strings.TrimSpace(c.OutDir) == "" {
 		return nil, fmt.Errorf("background needs out_dir: job.json and envelope.json are written there, and it is how drakkar_job_status finds the job after a restart of the server")
 	}
@@ -219,7 +226,7 @@ func (s *Service) startJob(ctx context.Context, c Call, fn func(context.Context)
 	}
 
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	j, err := s.jobs.add(c.Tool, dir, cancel)
+	j, err := s.jobs.add(c.Tool, dir, target, cancel)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -263,12 +270,13 @@ func (s *Service) runJob(ctx context.Context, j *job, fn func(context.Context) (
 	if werr != nil {
 		s.jobs.addNote(j, werr.Error())
 	}
-	id, lerr := s.observe(ctx, rec, j.info.Tool, j.info.JobID)
+	// The session captured at start, not the current one: it may have changed.
+	id, lerr := s.observe(ctx, rec, j.trace, j.info.Tool, j.info.JobID)
 	switch {
 	case lerr != nil && env != nil:
-		env.note(muninnNote(lerr))
+		env.note(observationNote(lerr, "job"))
 	case lerr != nil:
-		s.jobs.addNote(j, muninnNote(lerr))
+		s.jobs.addNote(j, observationNote(lerr, "job"))
 	case id != "" && env != nil:
 		env.ObservationID = id
 	}

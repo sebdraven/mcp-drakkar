@@ -65,20 +65,21 @@ func (c *call) ran(env *Envelope) {
 
 // Do runs one tool call, and is the one place envelope.json is written.
 func (s *Service) Do(ctx context.Context, c Call, fn func(context.Context) (*Envelope, error)) (*Envelope, error) {
+	target := s.traceTarget()
 	if c.Background {
-		return s.startJob(ctx, c, fn)
+		return s.startJob(ctx, c, target, fn)
 	}
 	rec := &call{}
 	env, err := fn(withCall(ctx, rec))
 	if werr := rec.record(env, err); werr != nil && env != nil {
 		env.note(werr.Error())
 	}
-	id, lerr := s.observe(ctx, rec, c.Tool, "")
+	id, lerr := s.observe(ctx, rec, target, c.Tool, "")
 	switch {
 	case lerr != nil && env != nil:
-		env.note(muninnNote(lerr))
+		env.note(observationNote(lerr, "call"))
 	case lerr != nil:
-		log.Printf("%s: %s", c.Tool, muninnNote(lerr))
+		log.Printf("%s: %s", c.Tool, observationNote(lerr, "call"))
 	case id != "" && env != nil:
 		env.ObservationID = id
 	case id != "" && err != nil:

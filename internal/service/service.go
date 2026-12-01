@@ -79,6 +79,7 @@ type Service struct {
 
 	// nil when Muninn is off.
 	muninn *muninn.Store
+	tracer *tracer
 
 	mu      sync.Mutex
 	version string
@@ -86,11 +87,12 @@ type Service struct {
 
 // New reads DRAKKAR_MAX_JOBS, the ceiling on background jobs running at once.
 func New(t Timeouts) *Service {
-	return &Service{timeouts: t, jobs: newJobs(intEnv("DRAKKAR_MAX_JOBS", defaultMaxJobs))}
+	return &Service{timeouts: t, jobs: newJobs(intEnv("DRAKKAR_MAX_JOBS", defaultMaxJobs)), tracer: newTracer()}
 }
 
-// UseMuninn records every call that writes envelope.json as an observation in
-// l. Set it before serving; nil leaves Muninn off.
+// UseMuninn records every call that writes envelope.json as an observation of
+// this process's current session in l. Set it before serving; nil leaves
+// Muninn off.
 func (s *Service) UseMuninn(l *muninn.Store) { s.muninn = l }
 
 // Muninn is nil when Muninn is off.
