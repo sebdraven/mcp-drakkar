@@ -177,6 +177,16 @@ func Register(s *mcp.Server, svc *service.Service) {
 	}, r.nativeFind)
 
 	mcp.AddTool(s, &mcp.Tool{
+		Name: "drakkar_native_vcalls",
+		Description: "Over the whole code of an AArch64 ELF in an APK or of one raw ELF, with no execution, the indirect calls through a slot: Drakkar pairs an 8-byte load at a requested offset with the blr or br that jumps through the loaded register, including when the jump sits in an outlined fragment reached by bl, call_addr being then the caller's bl and jump_addr the fragment's br; per-function counts by slot, and per match where the table pointer (table_src) and the object (self_src) were read, when Drakkar saw it. " +
+			"slots is required, 1 to 16 hex offsets, a leading - allowed; elf names the ELF, or * (the default) takes every AArch64 ELF; in lists 1 to 64 hex addresses, keeping the functions containing one; max caps the matches per ELF in Drakkar; fragment_fanout sets the callers above which a jump inside a fragment is shared; each one left out adds no option, so Drakkar's default applies. " +
+			"The head is one entry per ELF with every ELF-level field of the report as is (elf, matches_total, functions_total, truncated and any other); the functions tail holds every function whole with its counts, and the matches tail every match whole (call_addr, jump_addr, mnemonic, target_reg, slot, load_addr, via_fragment, load_in_fragment, shared, fragment_callers, table_src, self_src), each with its elf, both cut at max_rows; errors comes back as is; a note gives the exact totals and recalls the filters when Drakkar cut the matches, and another says when an ELF has no match. " +
+			"The matches are candidates: an offset alone does not name a table, as every table with a method at that offset shares it, and the register state is lost at joins, so a load and a jump on either side of a join are not paired and no match is not proof that no call goes through the slot. " +
+			"Needs a Drakkar later than 0.11.0; an older one refuses the option with a message that comes back as is in errors and in the notes. drakkar_legend with topic native defines every field in its VCALLS section." +
+			backgroundSentence,
+	}, r.nativeVcalls)
+
+	mcp.AddTool(s, &mcp.Tool{
 		Name: "drakkar_native_slice",
 		Description: "Where a value comes from, with no execution: from a register or a memory zone read just before an instruction of one AArch64 function, Drakkar walks the data flow graph backwards on every path at once, without enumerating paths, until a fixed point, and lists the sources: arg (a register at entry), init_mem (memory at entry), const, global (a formed address), call (a call that may write the value), indirect_call, unknown; each with the part of the requested location it covers (bytes), a witness chain of defining instructions and, when its path assumed a stack reload equal to a spill, aliases (the sorted reload addresses): such a source holds only if the reloaded register does hold what was spilled. " +
 			"function, <elf path|*>@<hex address>, and at, 1 to 16 queries <hex address>:<location> where location is a register (x8, sp) or <register>+<offset>:<length> (x0+0x5a9:1), are required; depth sets the levels of called functions followed, outlined fragments being always walked through; follow lists call addresses followed whatever the depth; max_steps bounds the fixed point and max_sources the sources per query in Drakkar; each one left out adds no option, so Drakkar's default applies. " +
@@ -524,6 +534,12 @@ func (r *registry) nativeLabels(ctx context.Context, _ *mcp.CallToolRequest, in 
 func (r *registry) nativeFind(ctx context.Context, _ *mcp.CallToolRequest, in service.NativeFindInput) (*mcp.CallToolResult, *service.Envelope, error) {
 	return r.run(ctx, service.Call{Tool: "drakkar_native_find", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
 		return r.svc.NativeFind(ctx, in)
+	})
+}
+
+func (r *registry) nativeVcalls(ctx context.Context, _ *mcp.CallToolRequest, in service.NativeVcallsInput) (*mcp.CallToolResult, *service.Envelope, error) {
+	return r.run(ctx, service.Call{Tool: "drakkar_native_vcalls", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
+		return r.svc.NativeVcalls(ctx, in)
 	})
 }
 
