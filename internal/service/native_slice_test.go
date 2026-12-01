@@ -64,11 +64,16 @@ func TestNativeSliceArgv(t *testing.T) {
 		"follow":      {func(in *NativeSliceInput) { in.Follow = []string{"2f100", "0x2f200"} }, with("--native-slice-follow=2f100,0x2f200")},
 		"max_steps":   {func(in *NativeSliceInput) { in.MaxSteps = &steps }, with("--native-slice-max-steps=5000")},
 		"max_sources": {func(in *NativeSliceInput) { in.MaxSources = &sources }, with("--native-slice-max-sources=20")},
+
+		"state":                  {func(in *NativeSliceInput) { in.State = []string{"x1"} }, with("--native-slice-state=x1")},
+		"two state registers":    {func(in *NativeSliceInput) { in.State = []string{"x1", "x0"} }, with("--native-slice-state=x1,x0")},
+		"empty state, no option": {func(in *NativeSliceInput) { in.State = []string{} }, base},
+
 		"everything": {
 			func(in *NativeSliceInput) {
-				in.Depth, in.Follow, in.MaxSteps, in.MaxSources = &one, []string{"2f100"}, &steps, &sources
+				in.Depth, in.Follow, in.MaxSteps, in.MaxSources, in.State = &one, []string{"2f100"}, &steps, &sources, []string{"x0"}
 			},
-			with("--native-slice-depth=1", "--native-slice-follow=2f100", "--native-slice-max-steps=5000", "--native-slice-max-sources=20"),
+			with("--native-slice-depth=1", "--native-slice-follow=2f100", "--native-slice-max-steps=5000", "--native-slice-max-sources=20", "--native-slice-state=x0"),
 		},
 	} {
 		in := query
@@ -111,6 +116,10 @@ func TestNativeSliceRefusesBadFormsBeforeDrakkarRuns(t *testing.T) {
 		"negative depth":       {APK: apk, Function: fn, At: at, Depth: &negative},
 		"negative max_steps":   {APK: apk, Function: fn, At: at, MaxSteps: &negative},
 		"negative max_sources": {APK: apk, Function: fn, At: at, MaxSources: &negative},
+		"state x8":             {APK: apk, Function: fn, At: at, State: []string{"x8"}},
+		"state sp":             {APK: apk, Function: fn, At: at, State: []string{"sp"}},
+		"state empty name":     {APK: apk, Function: fn, At: at, State: []string{""}},
+		"five state registers": {APK: apk, Function: fn, At: at, State: []string{"x0", "x1", "x2", "x3", "x4"}},
 		"relative apk":         {APK: "a.apk", Function: fn, At: at},
 	} {
 		if _, err := s.NativeSlice(context.Background(), in); err == nil {
@@ -124,6 +133,26 @@ func TestNativeSliceRefusesBadFormsBeforeDrakkarRuns(t *testing.T) {
 	// The grammar of a location is Drakkar's to judge; duplicates are dropped.
 	if err := checkNativeSlice(NativeSliceInput{Function: fn, At: append(many[:maxSliceQueries-1], many[0], "1004:q99")}); err != nil {
 		t.Errorf("16 distinct queries were refused: %v", err)
+	}
+}
+
+func TestNativeSliceStateRefusalNamesTheElement(t *testing.T) {
+	fn, at := "*@1000", []string{"1004:x0"}
+	for state, want := range map[string]struct {
+		in   []string
+		cite string
+	}{
+		"outside x0..x7": {[]string{"x1", "x8"}, `state[1] "x8"`},
+		"fifth register": {[]string{"x0", "x1", "x2", "x3", "x4"}, `state[4] "x4"`},
+	} {
+		err := checkNativeSlice(NativeSliceInput{Function: fn, At: at, State: want.in})
+		if err == nil || !strings.Contains(err.Error(), want.cite) {
+			t.Errorf("%s: err = %v, want it to cite %s", state, err, want.cite)
+		}
+	}
+	// Duplicates are dropped before counting, as Drakkar does.
+	if err := checkNativeSlice(NativeSliceInput{Function: fn, At: at, State: []string{"x0", "x1", "x1", "x2", "x3"}}); err != nil {
+		t.Errorf("4 distinct registers were refused: %v", err)
 	}
 }
 
@@ -147,8 +176,15 @@ func TestNativeSliceShapesTwoFunctions(t *testing.T) {
 			t.Errorf("query field %s was dropped", k)
 		}
 	}
-	if len(q0) != 6 || q0["complete"] != false || q0["sources_total"] != float64(3) {
+	if len(q0) != 7 || q0["complete"] != false || q0["sources_total"] != float64(3) {
 		t.Errorf("queries[0] = %v", q0)
+	}
+	// A report from before the option has no state: none was declared.
+	if state, ok := q0["state"].([]any); !ok || len(state) != 0 {
+		t.Errorf("state = %#v, want an empty array", q0["state"])
+	}
+	if _, present := q0["sources_state"]; present {
+		t.Error("sources_state was made up")
 	}
 
 	sources := env.Tails["sources"]
@@ -268,6 +304,82 @@ func TestNativeSliceWithoutAliasesHasNoAliasNote(t *testing.T) {
 	}
 }
 
+// A query with --native-slice-state=x1: one source reached through a state
+// write, one init_mem source of the same zone, one unknown source cut at
+// state_depth after two writes, and a second query without state source.
+const sliceStateReportBody = `{"sha256": "abc", "elfs": [], "binding": [], "summary": {},
+ "slices": [
+  {"elf": "lib/arm64-v8a/libfoo.so", "fn_start": "0x1000", "fn_end": "0x1100", "bound": "symbol",
+   "queries": [
+    {"at": "0x1040", "location": "x8", "complete": true, "steps": 30, "sources_total": 3, "sources_truncated": false,
+     "state": ["x1"], "sources_state": 2,
+     "sources": [
+      {"kind": "init_mem", "location": "x1+0x88:8", "insn_addr": "0x1000", "bytes": [0, 8], "chain": [], "chain_truncated": false},
+      {"kind": "const", "value": "0x3", "insn_addr": "0x1004", "bytes": [0, 8], "state_stores": ["0x1008"],
+       "chain": [{"insn_addr": "0x1008", "mnemonic": "str", "operands": "x9, [x1, #0x88]"}], "chain_truncated": false},
+      {"kind": "unknown", "reason": "state_depth", "location": "x1+0x88:8", "insn_addr": "0x1000", "bytes": [0, 8],
+       "state_stores": ["0x1008", "0x1014"], "chain": [], "chain_truncated": false}
+     ]},
+    {"at": "0x1050", "location": "x0", "complete": true, "steps": 2, "sources_total": 1, "sources_truncated": false,
+     "state": ["x1"], "sources_state": 0,
+     "sources": [{"kind": "arg", "location": "x0", "insn_addr": "0x1000", "bytes": [0, 8], "chain": [], "chain_truncated": false}]}
+   ]}
+ ],
+ "errors": []}
+`
+
+func TestNativeSliceStatePassesAsIs(t *testing.T) {
+	env := finishNativeSliceFixture(t, sliceStateReportBody, 50)
+	queries := env.Result.(map[string]any)["slices"].([]any)[0].(map[string]any)["queries"].([]any)
+	q0 := queries[0].(map[string]any)
+	if state, ok := q0["state"].([]any); !ok || len(state) != 1 || state[0] != "x1" {
+		t.Errorf("state did not come back as is: %v", q0)
+	}
+	if q0["sources_state"] != float64(2) || queries[1].(map[string]any)["sources_state"] != float64(0) {
+		t.Errorf("sources_state did not come back as is: %v", queries)
+	}
+	sources := env.Tails["sources"]
+	if sources.Total != 4 {
+		t.Fatalf("sources tail = %+v", sources)
+	}
+	if _, present := sources.Items[0].(map[string]any)["state_stores"]; present {
+		t.Error("a source without state_stores got the key")
+	}
+	s1 := sources.Items[1].(map[string]any)
+	if s, ok := s1["state_stores"].([]any); !ok || len(s) != 1 || s[0] != "0x1008" {
+		t.Errorf("state_stores did not come back as is: %v", s1)
+	}
+	s2 := sources.Items[2].(map[string]any)
+	if s, ok := s2["state_stores"].([]any); s2["kind"] != "unknown" || s2["reason"] != "state_depth" || !ok || len(s) != 2 {
+		t.Errorf("the state_depth source did not come back as is: %v", s2)
+	}
+}
+
+func TestNativeSliceStateNotes(t *testing.T) {
+	// Counted over the whole report, whatever max_rows keeps.
+	env := finishNativeSliceFixture(t, sliceStateReportBody, 1)
+	notes := strings.Join(env.Notes, "\n")
+	if !strings.Contains(notes, "query 0x1040 x8 in lib/arm64-v8a/libfoo.so@0x1000: 2 of 3 sources rest on writes to the task state (state_stores): each holds only if an earlier call of the function executed these writes") {
+		t.Errorf("no note for the state sources: %q", env.Notes)
+	}
+	if !strings.Contains(notes, "query 0x1040 x8 in lib/arm64-v8a/libfoo.so@0x1000: the zone x1+0x88:8 is unknown with reason state_depth: a third state hop, after the writes 0x1008 0x1014, was not taken; its init_mem source is still rendered") {
+		t.Errorf("no note for the state_depth source: %q", env.Notes)
+	}
+	if strings.Contains(notes, "query 0x1050 x0") {
+		t.Errorf("a query without state source got a note: %q", env.Notes)
+	}
+	if len(env.Notes) != 2 {
+		t.Errorf("notes = %q, want the two state notes only", env.Notes)
+	}
+
+	env = finishNativeSliceFixture(t, sliceReportBody, 50)
+	for _, n := range env.Notes {
+		if strings.Contains(n, "state") {
+			t.Errorf("a state note without state: %q", n)
+		}
+	}
+}
+
 func TestNativeSliceReportWithoutEntry(t *testing.T) {
 	const body = `{"sha256": "abc", "elfs": [], "binding": [], "summary": {},
  "errors": ["slice *@0x2f000 : aucun ELF AArch64 n'a de code exécutable en 0x2f000"]}`
@@ -302,6 +414,17 @@ func TestNativeSliceUnknownModeQuotesDrakkar(t *testing.T) {
 func TestNativeSliceUnknownOptionQuotesDrakkar(t *testing.T) {
 	notes := refusedBy(t, "error: unexpected argument '--native-slice-max-steps' found", 2, sliceReportBody, sliceCall)
 	if !strings.Contains(notes, "does not know --native-slice-max-steps: it knows the --native-slice mode but not this option") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+func TestNativeSliceStateOnOlderDrakkarQuotesDrakkar(t *testing.T) {
+	line := "error: unexpected argument '--native-slice-state' found"
+	notes := refusedBy(t, line, 2, sliceReportBody, func(s *Service, apk, out string) (*Envelope, error) {
+		in := NativeSliceInput{APK: apk, Function: "*@2f000", At: []string{"2f3c0:x8"}, State: []string{"x1"}, OutDir: out}
+		return s.NativeSlice(context.Background(), in)
+	})
+	if !strings.Contains(notes, "does not know --native-slice-state: it knows the --native-slice mode but not this option") {
 		t.Errorf("notes = %q", notes)
 	}
 }
