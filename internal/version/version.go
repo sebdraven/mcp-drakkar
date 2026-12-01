@@ -6,14 +6,13 @@ package version
 // only ever comes from -ldflags can never disagree with the tag.
 const Version = "0.20.0"
 
-// DrakkarTested identifies the binary used for compatibility checks. Its
-// SHA-256 distinguishes local builds sharing a version; no source commit is
-// claimed without build provenance.
+// DrakkarTested identifies the official binary used for compatibility checks.
+// Its SHA-256 and source commit match the release checksums and build provenance.
 //
 // A constant here rather than a -ldflags injection for the same reason as
 // Version: injecting it would mean the release workflow had to know a value that
 // lives in the code.
-const DrakkarTested = "0.11.0 (local build, sha256 3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9; build commit unverified)"
+const DrakkarTested = "0.12.0 (official darwin/arm64 release, sha256 a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5; commit c850135258e84780ad6bdaa7362e43e667aabb24)"
 
 // Commit is injected at link time by the release workflow.
 var Commit = "unknown"

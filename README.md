@@ -71,18 +71,19 @@ mcp-drakkar 0.20.0
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
-drakkar tested: 0.11.0 (local build, sha256 3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9; build commit unverified)
+drakkar tested: 0.12.0 (official darwin/arm64 release, sha256 a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5; commit c850135258e84780ad6bdaa7362e43e667aabb24)
 ```
 
 `drakkar tested` identifies the exact Drakkar binary used for compatibility
-validation. The current surface is checked against a local source build of
-0.11.0, including the callgraph flags, stack-reload aliases
-in native slices and the refined fragment rules in async graphs. Its build
-commit is unverified; it is not claimed to be the official v0.11.0 artefact.
-Its macOS ARM64 SHA-256 is
-`3322ebc14263c86da7de7484e2ab7a934d5607a888554dc5814fa5f22bf833b9`.
-The 0.11.0 DEX-origin and full-descriptor additions were reviewed; the checks
-below cover only the existing flag and targeted output contracts.
+validation. The current surface is checked against the official macOS ARM64
+release of Drakkar 0.12.0, including all whitelisted flags, stack-reload aliases
+in native slices and the refined fragment rules in async graphs. Its release
+checksums and build provenance identify commit
+`c850135258e84780ad6bdaa7362e43e667aabb24` and SHA-256
+`a00cd89d06b3be381e95709ecbb2eef18c667e70a1543f4af911e3edf9e4b3e5`.
+The upstream changes through 0.12.0 were reviewed, including DEX references and
+native indirect calls through table slots; the real checks cover their flags,
+not their complete output contracts, which are tested separately with fixtures.
 The real callgraph check covers a missing target in a generated empty DEX,
 not non-empty graph traversal. These checks do not validate DEX decompilation,
 fidelity reporting or all APK analysis modes.
