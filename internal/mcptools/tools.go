@@ -343,6 +343,16 @@ func Register(s *mcp.Server, svc *service.Service) {
 	}, r.callgraph)
 
 	mcp.AddTool(s, &mcp.Tool{
+		Name: "drakkar_dex_xrefs",
+		Description: "The bytecode sites, with no execution, that reference a method or a string in an APK or raw DEX: for a method target, the invoke-* instructions calling it, and with hierarchy also the calls dispatched to it through its class hierarchy, virtual and interface dispatch included; for a string target, the instructions referencing a string that contains the substring. " +
+			"methods lists method targets Lcom/x/Y;->name or Lcom/x/Y;->name(desc)ret, strings lists substrings, and at least one target is required; each target goes as its own option, attached with =, so a substring starting with - is never read as an option; hierarchy and max (refs per target, capped in Drakkar) are omitted unless set, so that Drakkar's default applies. " +
+			"The head is input, dexes whole (dex, dex_sha256), classes_skipped, methods_undecoded, and targets reduced to kind, target, refs_total and truncated; the refs tail holds every ref whole (dex, dex_sha256, class, method, offset, opcode, match, referenced, value), each with the target it belongs to, cut at max_rows; errors comes back as is; a note gives the exact total of each target Drakkar cut, and another names each target without ref. " +
+			"class, method, dex and dex_sha256 of a ref are those of a Muninn java anchor on the method holding the reference, so a claim anchored there can cite this call's observation_id. A match named via_* is a candidate: it holds only if that dispatch does reach the target at run time. Reflection, invoke-custom and calls from native code escape the mode, so no ref is not proof that a method or a string is unused. " +
+			"A refusal from Drakkar, an unknown option or an invalid argument, comes back verbatim in errors and in the notes. Read drakkar_legend with topic dex_xrefs before interpreting the refs." +
+			backgroundSentence,
+	}, r.dexXrefs)
+
+	mcp.AddTool(s, &mcp.Tool{
 		Name: "drakkar_diff_dex",
 		Description: "Compare two DEX or APK by opcode fingerprint, to answer whether they come from the same source tree despite package renaming and ProGuard: only the mnemonic sequence of each method is kept. " +
 			"It is blind to operands by construction, so two builds differing only in a C2 endpoint look identical here — pair it with drakkar_diff_explain and drakkar_diff_strings. " +
@@ -620,6 +630,12 @@ func (r *registry) probeAPI(ctx context.Context, _ *mcp.CallToolRequest, in serv
 func (r *registry) callgraph(ctx context.Context, _ *mcp.CallToolRequest, in service.CallgraphInput) (*mcp.CallToolResult, *service.Envelope, error) {
 	return r.run(ctx, service.Call{Tool: "drakkar_callgraph", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
 		return r.svc.Callgraph(ctx, in)
+	})
+}
+
+func (r *registry) dexXrefs(ctx context.Context, _ *mcp.CallToolRequest, in service.DexXrefsInput) (*mcp.CallToolResult, *service.Envelope, error) {
+	return r.run(ctx, service.Call{Tool: "drakkar_dex_xrefs", Background: in.Background, OutDir: in.OutDir}, func(ctx context.Context) (*service.Envelope, error) {
+		return r.svc.DexXrefs(ctx, in)
 	})
 }
 
