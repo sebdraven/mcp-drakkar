@@ -67,7 +67,7 @@ The binary answers for itself, since nothing travels alongside it:
 
 ```
 $ mcp-drakkar -version
-mcp-drakkar 0.21.0
+mcp-drakkar 0.21.1
 commit:         <the full commit, injected at link time>
 target:         darwin/arm64
 go:             go1.27.1
