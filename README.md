@@ -1422,10 +1422,10 @@ session in memory: `trace_session_start` and `trace_session_resume` set it,
   session and take no `session_id`; a claim citing an observation or a claim of
   another session is refused.
 - `trace_export` and `trace_export_annotations` read any session by
-  `session_id`.
+  `session`.
 
 The owner token is lost when the process ends. After a restart,
-`trace_session_resume {session_id}` makes an open session the new process's
+`trace_session_resume {session}` makes an open session the new process's
 current one. A session held by another owner is refused, as the server cannot
 tell whether that process is still alive; `force` takes it over, and the former
 owner can no longer write to it. A closed session cannot be resumed.
@@ -1536,15 +1536,18 @@ retracted at most once.
 | Tool | |
 |---|---|
 | `trace_session_start {title}` | opens a session and makes it this process's current one, closing this process's previous one; answers with `session_id`, `title` and `owner_label` |
-| `trace_session_resume {session_id, force?}` | makes an open session this process's current one, after a restart or for a session created before owners; `force` takes over a session held by another process |
+| `trace_session_resume {session, force?}` | makes an open session this process's current one, after a restart or for a session created before owners; `force` takes over a session held by another process |
 | `trace_session_close {}` | closes this process's current session |
 | `trace_claim {text, kind, confidence?, supports[], derives_from[], anchors[], triples[]}` | records a claim, or refuses it with every violation |
 | `trace_retract {claim_id, reason}` | records the retraction of a claim |
-| `trace_export {session_id?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
-| `trace_export_annotations {session_id?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
+| `trace_export {session?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
+| `trace_export_annotations {session?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 
-`session_id` omitted means this process's current session. Any session can be
-exported, whoever holds it.
+`session` omitted means this process's current session. Any session can be
+exported, whoever holds it. `session_id` is still accepted as an alias of
+`session`, as some MCP clients drop an argument of that name before it reaches
+the server; given both, they must name the same session. Answers and exports
+keep the field name `session_id`.
 
 ### Command line and HTTP
 

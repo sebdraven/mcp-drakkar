@@ -3,6 +3,7 @@ package mcptools
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sebdraven/mcp-drakkar/internal/muninn"
@@ -34,7 +35,7 @@ func registerTrace(s *mcp.Server, svc *service.Service) {
 		Name: "trace_session_resume",
 		Description: "Make an open session of Muninn, the reasoning record, this connection's current session again, after a restart of the server or a reconnection: the server process holding a session is identified by a token kept in memory only, so a new process must resume the session to write to it. " +
 			"Sessions created before sessions had owners have none and are resumed as is. A session held by another server process is refused, since the server cannot tell whether that process is still alive; force takes the session over, and the other process can then no longer write to it. A closed session cannot be resumed. " +
-			"This connection's other open session, if any, stays open. Answers with session_id, title and owner_label.",
+			"This connection's other open session, if any, stays open. Name the session to resume in session; session_id is still accepted as an alias of it. Answers with session_id, title and owner_label.",
 	}, t.sessionResume)
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -68,14 +69,14 @@ func registerTrace(s *mcp.Server, svc *service.Service) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "trace_export",
 		Description: "Write the full export of a session, for a verifying agent: the session, every observation with its argv, versions, hashes and hashed inputs, every claim with supports, derives_from and status, every anchor and triple. " +
-			"It is written as export-<session_id>.json next to the SQLite file of Muninn, the reasoning record; the answer gives its path and the counts, not the content. Any session can be exported, whoever holds it; session_id omitted means this connection's current session.",
+			"It is written as export-<session_id>.json next to the SQLite file of Muninn, the reasoning record; the answer gives its path and the counts, not the content. Any session can be exported, whoever holds it; session omitted means this connection's current session, and session_id is still accepted as an alias of session.",
 	}, t.export)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "trace_export_annotations",
 		Description: "Write the annotation export of a session, for plugins of third-party tools: the targets (APK, DEX and ELF by SHA-256) and one annotation per claim and anchor, with status and a short label. " +
 			"Retractions and claims without anchor are left out; they stay in trace_export. Native addresses assume an image base of 0x0. " +
-			"It is written as annotations-<session_id>.json next to the SQLite file of Muninn, the reasoning record; the answer gives its path and the counts. Any session can be exported, whoever holds it; session_id omitted means this connection's current session.",
+			"It is written as annotations-<session_id>.json next to the SQLite file of Muninn, the reasoning record; the answer gives its path and the counts. Any session can be exported, whoever holds it; session omitted means this connection's current session, and session_id is still accepted as an alias of session.",
 	}, t.exportAnnotations)
 }
 
@@ -83,8 +84,11 @@ type SessionStartInput struct {
 	Title string `json:"title" jsonschema:"what this analysis is about: the sample and the question"`
 }
 
+// Some clients drop an argument named session_id, hence session; neither is
+// required in the schema, and sessionArg reconciles them.
 type SessionResumeInput struct {
-	SessionID string `json:"session_id" jsonschema:"the open session to make this connection's current session"`
+	Session   string `json:"session,omitempty" jsonschema:"the open session to make this connection's current session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"accepted alias of session"`
 	Force     bool   `json:"force,omitempty" jsonschema:"take over a session held by another server process, which can then no longer write to it"`
 }
 
@@ -124,7 +128,20 @@ type RetractOutput struct {
 }
 
 type ExportInput struct {
-	SessionID string `json:"session_id,omitempty" jsonschema:"the session to export, whoever holds it; omitted, this connection's current session"`
+	Session   string `json:"session,omitempty" jsonschema:"the session to export, whoever holds it; omitted, this connection's current session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"accepted alias of session"`
+}
+
+// sessionArg is the id given in session or in its alias session_id, "" if
+// neither.
+func sessionArg(session, sessionID string) (string, error) {
+	if session != "" && sessionID != "" && session != sessionID {
+		return "", fmt.Errorf("session %q and session_id %q name different sessions: give one of them", session, sessionID)
+	}
+	if session != "" {
+		return session, nil
+	}
+	return sessionID, nil
 }
 
 type ExportOutput struct {
@@ -184,7 +201,14 @@ func (t *trace) sessionResume(ctx context.Context, req *mcp.CallToolRequest, in 
 	if t.store == nil {
 		return nil, nil, errMuninnOff
 	}
-	sess, err := t.store.ResumeSession(ctx, t.svc.MuninnOwner(), t.svc.MuninnOwnerLabel(clientName(req)), in.SessionID, in.Force)
+	id, err := sessionArg(in.Session, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if id == "" {
+		return nil, nil, errors.New("session is required: the id of the open session to resume")
+	}
+	sess, err := t.store.ResumeSession(ctx, t.svc.MuninnOwner(), t.svc.MuninnOwnerLabel(clientName(req)), id, in.Force)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -246,7 +270,11 @@ func (t *trace) export(ctx context.Context, _ *mcp.CallToolRequest, in ExportInp
 	if t.store == nil {
 		return nil, nil, errMuninnOff
 	}
-	sess, err := t.session(ctx, in.SessionID)
+	id, err := sessionArg(in.Session, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, err := t.session(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -265,7 +293,11 @@ func (t *trace) exportAnnotations(ctx context.Context, _ *mcp.CallToolRequest, i
 	if t.store == nil {
 		return nil, nil, errMuninnOff
 	}
-	sess, err := t.session(ctx, in.SessionID)
+	id, err := sessionArg(in.Session, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, err := t.session(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
