@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,8 +13,10 @@ import (
 )
 
 // ObservationInput is what service.Do knows about a call once envelope.json is
-// on disk.
+// on disk. Owner and SessionID are those captured when the call started.
 type ObservationInput struct {
+	Owner          string
+	SessionID      string
 	Tool           string
 	JobID          string
 	Argv           []string
@@ -30,16 +31,18 @@ type ObservationInput struct {
 	EnvelopePath   string
 }
 
-// RecordObservation stores the call in the active session and returns its id.
-// With no active session it records nothing and returns "".
+// RecordObservation stores the call in in.SessionID and returns its id. With
+// no session it records nothing and returns "". A session that is closed, or
+// no longer held by in.Owner, records nothing either, and the error says why.
 func (s *Store) RecordObservation(ctx context.Context, in ObservationInput) (string, error) {
 	if s.readOnly {
 		return "", ErrReadOnly
 	}
-	// Checked before any hashing: without a session there is nothing to do.
-	if _, err := activeSession(ctx, s.db); errors.Is(err, ErrNoActiveSession) {
+	if in.SessionID == "" {
 		return "", nil
-	} else if err != nil {
+	}
+	// Checked before any hashing too, which takes time.
+	if _, err := writableSession(ctx, s.db, in.Owner, in.SessionID); err != nil {
 		return "", err
 	}
 
@@ -69,11 +72,8 @@ func (s *Store) RecordObservation(ctx context.Context, in ObservationInput) (str
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Hashing takes time; the session may have changed meanwhile.
-	sess, err := activeSession(ctx, tx)
-	if errors.Is(err, ErrNoActiveSession) {
-		return "", nil
-	}
+	// The session may have been closed or taken over meanwhile.
+	sess, err := writableSession(ctx, tx, in.Owner, in.SessionID)
 	if err != nil {
 		return "", err
 	}
