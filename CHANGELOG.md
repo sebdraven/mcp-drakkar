@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.0]
+
 ### Added
 
 - `drakkar_native_slice` takes `state`, 1 to 4 registers among `x0`..`x7`,
