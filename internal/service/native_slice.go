@@ -15,6 +15,9 @@ import (
 // maxSliceQueries is the bound Drakkar puts on --native-slice-at.
 const maxSliceQueries = 16
 
+// maxSliceState is the bound Drakkar puts on --native-slice-state.
+const maxSliceState = 4
+
 // NativeSliceInput is single-sample only, like --native.
 type NativeSliceInput struct {
 	APK string `json:"apk" jsonschema:"absolute path to one APK, or to one raw ELF (.so) recognised by its magic"`
@@ -26,6 +29,7 @@ type NativeSliceInput struct {
 	Follow     []string `json:"follow,omitempty" jsonschema:"hex addresses of bl (or b) followed whatever the depth (--native-slice-follow)"`
 	MaxSteps   *int     `json:"max_steps,omitempty" jsonschema:"fixed-point iterations per query (--native-slice-max-steps); omitted, Drakkar's default"`
 	MaxSources *int     `json:"max_sources,omitempty" jsonschema:"sources Drakkar renders per query (--native-slice-max-sources); sources_total stays exact; omitted, Drakkar's default"`
+	State      []string `json:"state,omitempty" jsonschema:"1 to 4 registers among x0..x7 whose pointed memory at function entry persists from one call to the next, such as an async task's state (--native-slice-state); a zone based on one of them is also sought from each write of the function covering it; needs a Drakkar later than 0.12.0; omitted, no option"`
 
 	OutDir string `json:"out_dir,omitempty" jsonschema:"absolute directory for this call's output; omitted, a fresh directory under the system temp directory is used and its path comes back in report_path"`
 
@@ -95,6 +99,17 @@ func checkNativeSlice(in NativeSliceInput) error {
 			return fmt.Errorf("follow[%d] %q is not a hex address", i, a)
 		}
 	}
+	// Drakkar drops duplicates before counting.
+	registers := map[string]bool{}
+	for i, r := range in.State {
+		if len(r) != 2 || r[0] != 'x' || r[1] < '0' || r[1] > '7' {
+			return fmt.Errorf("state[%d] %q is not a register among x0..x7", i, r)
+		}
+		registers[r] = true
+		if len(registers) > maxSliceState {
+			return fmt.Errorf("state[%d] %q is distinct register number %d: give 1 to %d", i, r, len(registers), maxSliceState)
+		}
+	}
 	for _, c := range []struct {
 		name string
 		v    *int
@@ -115,9 +130,12 @@ func nativeSliceArgs(apk, reportPath string, in NativeSliceInput) *drakkar.Args 
 	if len(in.Follow) > 0 {
 		args.Value("--native-slice-follow", strings.Join(in.Follow, ","))
 	}
-	return args.Int("--native-slice-max-steps", in.MaxSteps).
-		Int("--native-slice-max-sources", in.MaxSources).
-		JSONReport(reportPath)
+	args.Int("--native-slice-max-steps", in.MaxSteps).
+		Int("--native-slice-max-sources", in.MaxSources)
+	if len(in.State) > 0 {
+		args.Value("--native-slice-state", strings.Join(in.State, ","))
+	}
+	return args.JSONReport(reportPath)
 }
 
 type nativeSliceReport struct {
@@ -154,10 +172,17 @@ func (s *Service) finishNativeSlice(env *Envelope, path string, maxRows int) err
 				reduced = append(reduced, q)
 				continue
 			}
-			reduced = append(reduced, headWithout(query, "sources"))
+			qhead := headWithout(query, "sources")
+			// A Drakkar older than the option renders no state: none was declared.
+			if _, present := qhead["state"]; !present {
+				qhead["state"] = []any{}
+			}
+			reduced = append(reduced, qhead)
 			items, _ := query["sources"].([]any)
+			where := fmt.Sprintf("query %v %v in %v@%v", query["at"], query["location"], e["elf"], e["fn_start"])
 			// Counted over the whole report, before max_rows.
-			aliased, cut := 0, 0
+			aliased, cut, stated := 0, 0, 0
+			var stateCuts []string
 			for _, it := range items {
 				sources = append(sources, sliceRow(e, query, it))
 				src, _ := it.(map[string]any)
@@ -167,8 +192,14 @@ func (s *Service) finishNativeSlice(env *Envelope, path string, maxRows int) err
 				if src["reason"] == "alias_depth" {
 					cut++
 				}
+				stores, _ := src["state_stores"].([]any)
+				if len(stores) > 0 {
+					stated++
+				}
+				if src["kind"] == "unknown" && src["reason"] == "state_depth" {
+					stateCuts = append(stateCuts, fmt.Sprintf("%s: the zone %v is unknown with reason state_depth: a third state hop, after the writes %v, was not taken; its init_mem source is still rendered", where, src["location"], joinAny(stores)))
+				}
 			}
-			where := fmt.Sprintf("query %v %v in %v@%v", query["at"], query["location"], e["elf"], e["fn_start"])
 			if query["complete"] == false {
 				notes = append(notes, fmt.Sprintf("%s is incomplete: the max_steps budget or the max_sources cap was reached, so the result is partial (%d of %v sources rendered, %v steps)", where, len(items), query["sources_total"], query["steps"]))
 			}
@@ -181,6 +212,10 @@ func (s *Service) finishNativeSlice(env *Envelope, path string, maxRows int) err
 			if cut > 0 {
 				notes = append(notes, fmt.Sprintf("%s: %d of %d sources are unknown with reason alias_depth: paths through aliases were cut at 2 assumed reloads", where, cut, len(items)))
 			}
+			if stated > 0 {
+				notes = append(notes, fmt.Sprintf("%s: %d of %d sources rest on writes to the task state (state_stores): each holds only if an earlier call of the function executed these writes", where, stated, len(items)))
+			}
+			notes = append(notes, stateCuts...)
 		}
 		if _, present := e["queries"]; present {
 			head["queries"] = reduced
@@ -206,6 +241,15 @@ func (s *Service) finishNativeSlice(env *Envelope, path string, maxRows int) err
 		env.note(fmt.Sprintf("%d error(s) in the report", len(errs)))
 	}
 	return nil
+}
+
+// joinAny joins a JSON array with spaces.
+func joinAny(a []any) string {
+	parts := make([]string, len(a))
+	for i, v := range a {
+		parts[i] = fmt.Sprint(v)
+	}
+	return strings.Join(parts, " ")
 }
 
 // sliceRow copies a source and adds the elf and fn_start of its entry, and the
