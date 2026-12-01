@@ -300,14 +300,15 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-// A java anchor's dex fields are read in drakkar_callgraph or drakkar_disasm,
-// and each description has to say where.
+// A java anchor's dex fields are read in drakkar_callgraph, drakkar_disasm or
+// drakkar_dex_xrefs, and each description has to say where.
 func TestDescriptionsPointJavaAnchorsAtDexFields(t *testing.T) {
 	got := listTools(t, connect(t))
 	for name, wants := range map[string][]string{
 		"drakkar_callgraph": {"dex_sha256", "shadowed_in", "descriptor_form", "shorty", "drakkar_disasm"},
 		"drakkar_disasm":    {"; dex <name> <sha256>", "[<dex>]", "method field of a Muninn java anchor"},
-		"trace_claim":       {"never guessed", "drakkar_callgraph", "; dex <name> <sha256>", "descriptor_form is full"},
+		"drakkar_dex_xrefs": {"dex_sha256", "Muninn java anchor", "via_*", "drakkar_legend"},
+		"trace_claim":       {"never guessed", "drakkar_callgraph", "; dex <name> <sha256>", "descriptor_form is full", "drakkar_dex_xrefs"},
 	} {
 		tool, ok := got[name]
 		if !ok {
