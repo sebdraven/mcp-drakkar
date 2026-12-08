@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+	"github.com/sebdraven/mcp-drakkar/internal/muninn/check"
 	"github.com/sebdraven/mcp-drakkar/internal/muninn/ui"
 )
 
@@ -17,6 +18,7 @@ func newHandler(store *muninn.Store) http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/graph", a.graph)
 	mux.HandleFunc("GET /api/sessions/{id}/export", a.export)
 	mux.HandleFunc("GET /api/sessions/{id}/annotations", a.annotations)
+	mux.HandleFunc("GET /api/sessions/{id}/check", a.checks)
 	mux.HandleFunc("GET /api/observations/{id}", a.observation)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -71,6 +73,12 @@ func (a *api) export(w http.ResponseWriter, r *http.Request) {
 func (a *api) annotations(w http.ResponseWriter, r *http.Request) {
 	an, err := a.store.Annotations(r.Context(), r.PathValue("id"), muninn.ExporterViewer)
 	respond(w, an, err)
+}
+
+// checks answers as trace_check does, with every violation.
+func (a *api) checks(w http.ResponseWriter, r *http.Request) {
+	rep, err := check.Session(r.Context(), a.store, r.PathValue("id"))
+	respond(w, rep, err)
 }
 
 func (a *api) observation(w http.ResponseWriter, r *http.Request) {
