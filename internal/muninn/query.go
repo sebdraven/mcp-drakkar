@@ -255,22 +255,33 @@ func (s *Store) ObservationDetail(ctx context.Context, id string) (*ObservationD
 	return CheckEnvelope(*o)
 }
 
-// CheckEnvelope reads OutDir/envelope.json: missing if it is gone, mismatch if
-// its SHA-256 is no longer the recorded one.
-func CheckEnvelope(o Observation) (*ObservationDetail, error) {
-	d := &ObservationDetail{Observation: o, EnvelopePath: filepath.Join(o.OutDir, EnvelopeFile)}
-	sum, err := HashFile(d.EnvelopePath)
+// EnvelopeIntegrity hashes OutDir/envelope.json: missing if it is gone,
+// mismatch if its SHA-256 is no longer the recorded one. sum is "" when missing.
+func EnvelopeIntegrity(o Observation) (integrity, sum string, err error) {
+	path := filepath.Join(o.OutDir, EnvelopeFile)
+	sum, err = HashFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		d.Integrity = IntegrityMissing
-		return d, nil
+		return IntegrityMissing, "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", d.EnvelopePath, err)
+		return "", "", fmt.Errorf("reading %s: %w", path, err)
 	}
-	d.SHA256Now = sum
-	d.Integrity = IntegrityMismatch
 	if sum == o.EnvelopeSHA256 {
-		d.Integrity = IntegrityOK
+		return IntegrityOK, sum, nil
+	}
+	return IntegrityMismatch, sum, nil
+}
+
+// CheckEnvelope reads OutDir/envelope.json, with its EnvelopeIntegrity.
+func CheckEnvelope(o Observation) (*ObservationDetail, error) {
+	d := &ObservationDetail{Observation: o, EnvelopePath: filepath.Join(o.OutDir, EnvelopeFile)}
+	integrity, sum, err := EnvelopeIntegrity(o)
+	if err != nil {
+		return nil, err
+	}
+	d.Integrity, d.SHA256Now = integrity, sum
+	if integrity == IntegrityMissing {
+		return d, nil
 	}
 	fi, err := os.Stat(d.EnvelopePath)
 	if err != nil {

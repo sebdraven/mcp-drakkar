@@ -37,6 +37,7 @@
       <button type="button" role="tab" data-tab="graph" aria-selected="true">Graph</button>
       <button type="button" role="tab" data-tab="timeline" aria-selected="false">Timeline</button>
       <button type="button" role="tab" data-tab="triples" aria-selected="false">Triples</button>
+      <button type="button" role="tab" data-tab="checks" aria-selected="false">Checks<span id="checks-count" class="tab-count"></span></button>
       <button type="button" role="tab" data-tab="legend" aria-selected="false">Legend</button>
     </div>
 
@@ -107,6 +108,16 @@
       </div>
     </div>
 
+    <div id="tab-checks" class="tab" role="tabpanel" hidden>
+      <div class="toolbar">
+        <button id="run-check" type="button" title="Check the selected session again (R)" disabled>Run check</button>
+        <span id="checks-ran" class="small muted"></span>
+        <span id="checks-summary" class="small muted"></span>
+        <span class="small muted">Click a violation to select and highlight its claims in Graph and Timeline.</span>
+      </div>
+      <div id="checks"></div>
+    </div>
+
     <div id="tab-legend" class="tab" role="tabpanel" hidden>
       <h3>Nodes</h3>
       <dl class="legend">
@@ -155,6 +166,40 @@
         <dt><span class="badge hash-unverifiable">not verifiable (inside the APK)</span></dt><dd>This SHA-256 names a DEX or ELF entry inside the APK. Only the APK was passed to drakkar and hashed, so the entry's hash is as declared by the claim.</dd>
       </dl>
 
+      <h3>Checks</h3>
+      <p>The Checks tab, like trace_check, evaluates these rules over the whole session and lists every violation with the claims and observations involved and the witness chain that shows it. Rules refused by trace_claim are enforced when a claim is stored; claims stored before are never rewritten and are reported here. A warning is not a fault in itself: an open hypothesis is legitimate, and a warning says where the reasoning rests on one, or on something weak or withdrawn; an error is a broken record.</p>
+      <p>The check runs when a session is opened, again when Live sees its counts change, and on demand with Run check (key R, on the Checks tab); it re-hashes every envelope.json each time, so R8 can change while no claim does.</p>
+      <dl class="legend" id="legend-checks">
+        <dt data-rule="R1"><span class="badge sev-error">error</span> R1 acyclic · refused by trace_claim</dt>
+        <dd>no claim reaches itself through derives_from.</dd>
+        <dt data-rule="R2"><span class="badge sev-warning">warning</span> R2 grounded</dt>
+        <dd>every active inference and conclusion reaches at least one observation through derives_from, then supports.</dd>
+        <dt data-rule="R3"><span class="badge sev-error">error</span> R3 no fact from hypothesis · refused by trace_claim</dt>
+        <dd>a fact never cites a hypothesis in derives_from.</dd>
+        <dt data-rule="R3b"><span class="badge sev-warning">warning</span> R3b no fact over a hypothesis</dt>
+        <dd>a fact does not reach a hypothesis through a chain of derives_from.</dd>
+        <dt data-rule="R3c"><span class="badge sev-warning">warning</span> R3c conclusion beyond hypotheses</dt>
+        <dd>an active conclusion that builds on a hypothesis also has a path to an observation that passes through no hypothesis.</dd>
+        <dt data-rule="R4"><span class="badge sev-warning">warning</span> R4 retracted dependency</dt>
+        <dd>no active claim derives, directly or through other claims, from a retracted claim.</dd>
+        <dt data-rule="R5"><span class="badge sev-error">error</span> R5 time order · refused by trace_claim</dt>
+        <dd>a claim cites in supports and derives_from only observations and claims created before it.</dd>
+        <dt data-rule="R6"><span class="badge sev-warning">warning</span> R6 confidence</dt>
+        <dd>an active inference or conclusion of confidence high rests on an observation or on a claim of confidence medium or high, not only on claims of confidence low or not assessed.</dd>
+        <dt data-rule="R7"><span class="badge sev-warning">warning</span> R7 functional triples</dt>
+        <dd>two active claims never give different objects to one subject with a functional predicate: first_version_with, last_version_with, hosted_on, signed_by.</dd>
+        <dt data-rule="R8"><span class="badge sev-warning">warning</span> R8 integrity</dt>
+        <dd>no active claim cites in supports an observation whose envelope.json is missing or no longer matches its recorded SHA-256.</dd>
+      </dl>
+      <dl class="legend">
+        <dt><span class="flag-sample flag-error"></span>red badge</dt>
+        <dd>On a node of the graph or the timeline: a violation of severity error names it.</dd>
+        <dt><span class="flag-sample flag-warning"></span>amber badge</dt>
+        <dd>A violation of severity warning names it, and none of severity error.</dd>
+        <dt>witness</dt>
+        <dd>How the violation shows: path, each id citing the next; cycle, a path back to its start; reached, the claims reached without meeting an observation; bases, the claim's direct bases; claims, the claims in conflict. Clicking a violation selects its first claim and outlines every node it names, witness included, in the graph and the timeline, until another node is selected.</dd>
+      </dl>
+
       <h3>Origin</h3>
       <dl class="legend">
         <dt>app</dt><dd>The anchored code or resource belongs to the application itself.</dd>
@@ -195,7 +240,7 @@
       </dl>
 
       <h3>Live</h3>
-      <p>With Live on, the page asks GET /api/sessions every 2 s while the tab is visible, and reloads the selected session's graph and timeline only when its counts change. New claims and observations are highlighted for a few seconds. Live pauses while a replay runs and resumes when it stops; Refresh is disabled meanwhile. The page only ever sends GET requests.</p>
+      <p>With Live on, the page asks GET /api/sessions every 2 s while the tab is visible, and reloads the selected session's graph, timeline and checks only when its counts change. New claims and observations are highlighted for a few seconds. Live pauses while a replay runs and resumes when it stops; Refresh is disabled meanwhile. The page only ever sends GET requests.</p>
     </div>
   </section>
 

@@ -15,6 +15,7 @@
   --error: #b3261e;
   --ok: #1e7d32;
   --warn: #8a6d00;
+  --amber: #d98e04;
   --zebra: rgba(0, 0, 0, 0.025);
   --hover: rgba(36, 86, 179, 0.07);
   --flash: #ffe17a;
@@ -47,6 +48,7 @@
     --error: #ff8a80;
     --ok: #74d68a;
     --warn: #e3c35a;
+    --amber: #f0b429;
     --zebra: rgba(255, 255, 255, 0.03);
     --hover: rgba(122, 167, 255, 0.1);
     --flash: #6b5a12;
@@ -525,3 +527,44 @@ pre {
   border: 1px solid var(--line);
   border-radius: 4px;
 }
+
+/* ---- checks ---- */
+
+.tab-count { margin-left: 6px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tab-count:empty { display: none; }
+.tab-count.sev-error, .badge.sev-error { color: var(--error); }
+.tab-count.sev-warning, .badge.sev-warning { color: var(--amber); }
+
+#checks { display: flex; flex-direction: column; gap: 16px; margin-top: 8px; }
+.check-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 4px; font-size: 14px; }
+.check-summary { margin: 0 0 8px; }
+.check-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.check-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.check-item:hover { background: var(--hover); }
+.check-item.selected { background: var(--accent-weak); border-color: var(--accent); }
+.check-msg, .check-chain { overflow-wrap: anywhere; }
+
+/* a violation names the node: red for an error, amber for a warning; as
+   specific as the timeline's own circle rules, and after them */
+.flag, .tl-event circle.flag { stroke: var(--panel); stroke-width: 1.5; }
+.flag-error, .tl-event circle.flag-error { fill: var(--error); }
+.flag-warning, .tl-event circle.flag-warning { fill: var(--amber); }
+.flag-sample { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border-radius: 50%; }
+.flag-sample.flag-error { background: var(--error); }
+.flag-sample.flag-warning { background: var(--amber); }
+
+/* the nodes a selected violation names */
+.node.check-hl rect { stroke: var(--amber); stroke-width: 3; stroke-dasharray: 6 3; }
+.tl-event.check-hl circle:not(.flag) { stroke: var(--amber); stroke-width: 3; }
+.node.check-hl.selected rect { stroke: var(--accent); stroke-dasharray: none; }
+.tl-event.check-hl.selected circle:not(.flag) { stroke: var(--accent); }

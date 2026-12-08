@@ -1527,11 +1527,13 @@ Claim kinds and what each must cite:
 A claim is refused, with every violation listed and nothing stored, when the
 caller has no open session of its own; when a cited id does not exist or
 belongs to another session; when an id is cited twice; when its kind's rule
-above is broken; or when an
+above is broken; when a fact cites a hypothesis in `derives_from` (R3 of the
+[graph checks](#graph-checks)); when an observation or claim it cites was
+created after it (R5); or when an
 anchor breaks its schema, names an observation that is unknown or from another
 session, or names a sample that is not a file input of that observation (see
 Anchor hashes below). A claim can only cite claims that already exist, so the graph is
-acyclic by construction.
+acyclic by construction; R1 asserts it all the same.
 
 Anchors, each with the `observation_id` it was read from and an `origin` of
 `app`, `third_party` or `unknown`:
@@ -1561,6 +1563,54 @@ whose text is the reason; the withdrawn claim takes the status `retracted` in
 the UI and both exports. A retraction cannot be retracted, and a claim is
 retracted at most once.
 
+### Graph checks
+
+The checks above look at one claim as it is stored. `trace_check`, and
+`GET /api/sessions/{id}/check` of the viewer, look at the whole session: its
+observations, claims and triples are loaded as relations — `obs(id,
+created_at, integrity)`, `claim(id, kind, confidence, status, created_at)`,
+`supports`, `derives`, `retracts`, `triple` — the recursive ones, `reach`
+over `derives` and the path to an observation, are closed by a semi-naive
+fixpoint, and each rule below is evaluated over them. The relations and the
+rules are declared in one place, `internal/muninn/check`, each rule next to
+its Datalog-style definition. Nothing is written.
+
+| Rule | Severity | Refused by `trace_claim` | Holds when |
+|---|---|---|---|
+| R1 acyclic | error | yes | no claim reaches itself through `derives_from` |
+| R2 grounded | warning | no | every active inference and conclusion reaches at least one observation through `derives_from`, then `supports` |
+| R3 no fact from hypothesis | error | yes | a fact never cites a hypothesis in `derives_from` |
+| R3b no fact over a hypothesis | warning | no | a fact does not reach a hypothesis through a chain of `derives_from` |
+| R3c conclusion beyond hypotheses | warning | no | an active conclusion that builds on a hypothesis also has a path to an observation that passes through no hypothesis |
+| R4 retracted dependency | warning | no | no active claim derives, directly or through other claims, from a retracted claim |
+| R5 time order | error | yes | a claim cites in `supports` and `derives_from` only observations and claims created before it |
+| R6 confidence | warning | no | an active inference or conclusion of confidence `high` rests on an observation or on a claim of confidence `medium` or `high`, not only on claims of confidence `low` or not assessed |
+| R7 functional triples | warning | no | two active claims never give different objects to one subject with a functional predicate: `first_version_with`, `last_version_with`, `hosted_on`, `signed_by` |
+| R8 integrity | warning | no | no active claim cites in `supports` an observation whose `envelope.json` is missing or no longer matches its recorded SHA-256 |
+
+Active means status `active`; retractions are exempt from R2, R3 and R6. A
+fact citing a hypothesis is refused since this rule exists; one stored before
+is never rewritten, and `trace_check` reports it. With the store's own clock,
+R5 only catches clock skew and imported data. The functional predicates are
+one Go slice, `check.FunctionalPredicates`. R8 hashes each `envelope.json`
+again, as the viewer does for an observation's `integrity`.
+
+Each violation gives `rule`, `severity`, `message`, the `claims` and
+`observations` involved and the `witness`, every id whole; `witness_is` says
+how to read it: `path` (each id cites the next), `cycle` (a path back to its
+start), `reached` (the claims reached without meeting an observation, for
+R2), `bases` (the claim's direct bases, for R6) or `claims` (the two claims in
+conflict, for R7). The answer carries `session_id`, `counts` (`errors`,
+`warnings`, and `by_rule`, one row per rule with its severity and count), the
+`total`, and the violations, errors first; `trace_check` cuts them at
+`max_rows` and says so in `note`, the counts staying exact, while the route
+returns them all.
+
+A warning is not a fault in itself: an open hypothesis is legitimate, and a
+warning says where the reasoning rests on one, or on something weak or
+withdrawn. An error is a broken record. Call `trace_check` before
+`trace_session_close` and before an export meant for another agent.
+
 ### Tools
 
 | Tool | |
@@ -1572,9 +1622,10 @@ retracted at most once.
 | `trace_retract {claim_id, reason}` | records the retraction of a claim |
 | `trace_export {session?}` | writes `export-<session_id>.json` next to the Muninn database; answers with the path and the counts |
 | `trace_export_annotations {session?}` | writes `annotations-<session_id>.json` next to the Muninn database; answers with the path and the counts |
+| `trace_check {session?, max_rows?}` | evaluates the [graph checks](#graph-checks) over a session; answers with the counts per rule and severity and the violations, read only |
 
 `session` omitted means this process's current session. Any session can be
-exported, whoever holds it. `session_id` is still accepted as an alias of
+exported or checked, whoever holds it. `session_id` is still accepted as an alias of
 `session`, as some MCP clients drop an argument of that name before it reaches
 the server; given both, they must name the same session. Answers and exports
 keep the field name `session_id`.
@@ -1596,6 +1647,7 @@ and use the same export code as the `trace_*` tools.
 | `GET /api/sessions/{id}/graph` | `observations`, `claims`, `edges` (`from`, `to`, `type`: `supports`, `derives` or `retracts`), `anchors`, `triples` |
 | `GET /api/sessions/{id}/export` | the full export |
 | `GET /api/sessions/{id}/annotations` | the annotations export |
+| `GET /api/sessions/{id}/check` | the [graph checks](#graph-checks), as `trace_check` answers them, with every violation |
 | `GET /api/observations/{id}` | the observation and its `envelope.json`, read from `out_dir`, with `integrity`: `ok`, `missing` (the file is gone) or `mismatch` (its SHA-256 is no longer the recorded one) |
 
 JSON only, errors as `{"error": "…"}`, and no route writes. `/` serves the UI,
@@ -1603,7 +1655,11 @@ embedded in the binary with no external resource: the session list, with the
 `owner_label` of each session and every open one marked active, the claim
 graph in layers (observations at the bottom, claims above by depth, conclusions
 on top), the details of a claim or observation on click, a filterable table of
-triples, and a legend of every kind, edge, status, integrity and origin value.
+triples, a Checks tab listing the violations of the [graph checks](#graph-checks)
+grouped by rule, and a legend of every kind, edge, status, integrity, origin
+value and rule. Clicking a violation selects its first claim and outlines every
+node it names in the graph and the timeline; a node named by an error carries
+a red badge, one named only by warnings an amber badge.
 
 The UI only ever sends `GET` requests, to the routes above; the API has no
 WebSocket or server-sent events. It refreshes in two ways:

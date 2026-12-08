@@ -15,16 +15,16 @@ import (
 
 func TestExportOrderIsCreatedAtThenID(t *testing.T) {
 	s := openTest(t)
-	sess := start(t, s, "a")
-	obs := observe(t, s)
 	// One instant for every row, so that only the id can order them.
 	frozen := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return frozen }
+	sess := start(t, s, "a")
+	obs := observe(t, s)
 	for i := 0; i < 8; i++ {
 		claim(t, s, ClaimInput{Text: "x", Kind: KindFact, Supports: []string{obs}, Anchors: []AnchorInput{resourceAnchor(obs), javaAnchor(obs)},
 			Triples: []TripleInput{{Subject: "s", Predicate: "p", Object: "o"}}})
 	}
-	s.now = time.Now
+	s.now = func() time.Time { return frozen.Add(time.Second) }
 	claim(t, s, ClaimInput{Text: "later", Kind: KindHypothesis})
 
 	ex, err := s.Export(context.Background(), sess.ID, ExporterServer)

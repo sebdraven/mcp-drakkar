@@ -41,7 +41,8 @@ func (s *Store) AddClaim(ctx context.Context, owner, sessionID string, in ClaimI
 	if err != nil {
 		return nil, err
 	}
-	violations, err := validateClaim(ctx, tx, sess.ID, in)
+	id, createdAt := newID(), s.stamp()
+	violations, err := validateClaim(ctx, tx, sess.ID, id, createdAt, in)
 	if err != nil {
 		return nil, err
 	}
@@ -50,9 +51,9 @@ func (s *Store) AddClaim(ctx context.Context, owner, sessionID string, in ClaimI
 	}
 
 	c := &Claim{
-		ID:          newID(),
+		ID:          id,
 		SessionID:   sess.ID,
-		CreatedAt:   s.stamp(),
+		CreatedAt:   createdAt,
 		Text:        in.Text,
 		Kind:        in.Kind,
 		Confidence:  in.Confidence,
@@ -106,7 +107,10 @@ func (s *Store) Retract(ctx context.Context, owner, sessionID, claimID, reason s
 	return s.AddClaim(ctx, owner, sessionID, ClaimInput{Text: reason, Kind: KindRetraction, DerivesFrom: []string{claimID}})
 }
 
-func validateClaim(ctx context.Context, q querier, sessionID string, in ClaimInput) ([]string, error) {
+// validateClaim checks in, to be stored as claim id at createdAt. Besides the
+// per-claim rules it enforces R1, R3 and R5 of the graph checker
+// (internal/muninn/check), which also reports claims stored before them.
+func validateClaim(ctx context.Context, q querier, sessionID, id, createdAt string, in ClaimInput) ([]string, error) {
 	var v []string
 	add := func(format string, a ...any) { v = append(v, fmt.Sprintf(format, a...)) }
 
@@ -128,6 +132,9 @@ func validateClaim(ctx context.Context, q querier, sessionID string, in ClaimInp
 		return nil, err
 	}
 	if err := checkRefs(ctx, q, "claims", "claim", "derives_from", sessionID, in.DerivesFrom, add); err != nil {
+		return nil, err
+	}
+	if err := checkGraphRules(ctx, q, sessionID, id, createdAt, in, add); err != nil {
 		return nil, err
 	}
 
@@ -192,6 +199,55 @@ func checkRefs(ctx context.Context, q querier, table, noun, field, sessionID str
 			add("%s[%d]: no %s %q exists", field, i, noun, id)
 		case sess != sessionID:
 			add("%s[%d]: %s %s belongs to session %s, not to this session %s", field, i, noun, id, sess, sessionID)
+		}
+	}
+	return nil
+}
+
+// checkGraphRules enforces the rules of the graph checker that one insertion
+// can break: R3, a fact derives from no hypothesis; R5, nothing cited was
+// created after the claim, which only clock skew or imported data can break;
+// R1, derives_from closes no cycle, which a fresh id cannot do, asserted all
+// the same. An id that is not in this session is left to checkRefs.
+func checkGraphRules(ctx context.Context, q querier, sessionID, id, createdAt string, in ClaimInput, add func(string, ...any)) error {
+	for i, o := range in.Supports {
+		var at string
+		err := q.QueryRowContext(ctx, `SELECT created_at FROM observations WHERE id = ? AND session_id = ?`, o, sessionID).Scan(&at)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if at > createdAt {
+			add("supports[%d]: observation %s was created at %s, after this claim at %s (R5)", i, o, at, createdAt)
+		}
+	}
+	for i, d := range in.DerivesFrom {
+		var at, kind string
+		err := q.QueryRowContext(ctx, `SELECT created_at, kind FROM claims WHERE id = ? AND session_id = ?`, d, sessionID).Scan(&at, &kind)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if in.Kind == KindFact && kind == KindHypothesis {
+			add("derives_from[%d]: claim %s is a hypothesis, and a fact cannot derive from a hypothesis (R3): record an inference, or a fact that cites only observations and facts", i, d)
+		}
+		if at > createdAt {
+			add("derives_from[%d]: claim %s was created at %s, after this claim at %s (R5)", i, d, at, createdAt)
+		}
+		var cycle int
+		err = q.QueryRowContext(ctx, `WITH RECURSIVE up(id) AS (
+				SELECT ?
+				UNION SELECT l.derives_from FROM claim_derivations l JOIN up ON l.claim_id = up.id)
+			SELECT count(*) FROM up WHERE id = ?`, d, id).Scan(&cycle)
+		if err != nil {
+			return err
+		}
+		if cycle > 0 {
+			add("derives_from[%d]: claim %s derives from this claim %s, and citing it would close a cycle (R1)", i, d, id)
 		}
 	}
 	return nil
