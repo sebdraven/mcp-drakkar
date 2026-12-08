@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### Added
+
+- Muninn graph checker, `internal/muninn/check`: a session's observations,
+  claims and triples are loaded as relations, `reach` over `derives_from` and
+  the path to an observation are closed by a semi-naive fixpoint, and ten
+  rules are evaluated over them: R1 acyclic, R2 grounded, R3 no fact from a
+  hypothesis, R3b no fact over a hypothesis, R3c a conclusion beyond
+  hypotheses, R4 retracted dependency, R5 time order, R6 confidence, R7
+  functional triples (`first_version_with`, `last_version_with`, `hosted_on`,
+  `signed_by`) and R8 envelope integrity. Each violation carries its rule,
+  severity (`error` or `warning`), a message, the claims and observations
+  involved and the witness chain, every id whole.
+- `trace_check {session?, max_rows?}`: the checks of any session, read only,
+  this connection's current one by default, `session_id` accepted as an alias.
+  It answers with the counts per rule and severity and the violations, errors
+  first, cut at `max_rows` with the exact totals in a note. The server
+  instructions ask to call it before `trace_session_close` and before an
+  export meant for another agent.
+- `drakkar-muninn`: `GET /api/sessions/{id}/check` answers as `trace_check`,
+  with every violation. A Checks tab lists them grouped by rule; clicking one
+  selects and outlines its claims in the graph and the timeline, a node named
+  by an error carries a red badge and one named only by warnings an amber
+  badge, and the legend states each rule.
+- `drakkar-muninn`: a Run check button on the Checks tab, or the key R there,
+  asks `GET /api/sessions/{id}/check` again for the selected session alone,
+  without waiting for Live to see its counts change, and redraws the list,
+  the tab count and the node badges; since every `envelope.json` is hashed
+  again, R8 can change while no claim does. The time of the last check is
+  shown next to it, whatever started it. The button is disabled during a
+  replay.
+
+### Changed
+
+- `trace_claim` refuses a fact that cites a hypothesis in `derives_from` (R3),
+  a claim citing an observation or claim created after it (R5), which only
+  clock skew or imported data can produce, and a derivation that would close
+  a cycle (R1), which a fresh claim cannot do and is asserted anyway. Claims
+  stored before are not rewritten; `trace_check` reports them.
+
 ## [0.22.0]
 
 ### Added
