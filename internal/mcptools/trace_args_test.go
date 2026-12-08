@@ -110,7 +110,7 @@ func TestTraceExportsTakeSessionOrSessionID(t *testing.T) {
 
 func TestSessionArgumentsAreNotRequired(t *testing.T) {
 	tools := listTools(t, connect(t))
-	for _, name := range []string{"trace_session_resume", "trace_export", "trace_export_annotations"} {
+	for _, name := range []string{"trace_session_resume", "trace_export", "trace_export_annotations", "trace_check"} {
 		tool, ok := tools[name]
 		if !ok {
 			t.Errorf("tool %q is missing", name)

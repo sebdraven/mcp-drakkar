@@ -61,6 +61,7 @@ var wantTools = []string{
 	"drakkar_scan",
 	"drakkar_strings",
 	"drakkar_version",
+	"trace_check",
 	"trace_claim",
 	"trace_export",
 	"trace_export_annotations",
@@ -169,6 +170,7 @@ func TestTraceToolsSayMuninnIsDisabled(t *testing.T) {
 		"trace_retract":            {"claim_id": "x", "reason": "y"},
 		"trace_export":             {},
 		"trace_export_annotations": {},
+		"trace_check":              {},
 	}
 	for name, args := range calls {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -227,7 +229,7 @@ func TestTraceExportsNameMcpDrakkarAsTheirExporter(t *testing.T) {
 }
 
 func TestInstructionsTellHowToUseMuninn(t *testing.T) {
-	for _, want := range []string{"trace_session_start", "trace_claim", "observation_id", "DRAKKAR_MUNINN_DB", "trace_session_resume", "in parallel", "the session it was started in"} {
+	for _, want := range []string{"trace_session_start", "trace_claim", "observation_id", "DRAKKAR_MUNINN_DB", "trace_session_resume", "in parallel", "the session it was started in", "Call trace_check before trace_session_close", "trace_claim refuses a fact that derives from a hypothesis"} {
 		if !strings.Contains(Instructions, want) {
 			t.Errorf("the instructions do not mention %q", want)
 		}
