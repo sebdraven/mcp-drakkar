@@ -19,7 +19,7 @@
   const KINDS = ['fact', 'inference', 'hypothesis', 'conclusion', 'retraction'];
   const LANES = ['observation', ...KINDS];
   const EDGE_TYPES = ['supports', 'derives', 'retracts'];
-  const TABS = ['graph', 'timeline', 'triples', 'legend'];
+  const TABS = ['graph', 'timeline', 'triples', 'checks', 'legend'];
   const PORT_INSET = 14;
 
   // Timeline geometry in screen pixels: the time axis zooms, the text does not.
@@ -67,6 +67,15 @@
     replay: null,
     replaySpeed: '1',
     replayPacing: 'even',
+    // The check of the session on screen, or { error } when it failed.
+    check: null,
+    // Worst severity naming each node; the key of the selected violation and the ids it names.
+    flags: new Map(),
+    checkSel: null,
+    checkHl: new Set(),
+    // When the check on screen was computed; whether Run check is in flight.
+    checkedAt: null,
+    checking: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -384,8 +393,11 @@
       state.view = null;
       state.tl = null;
       state.known = { sessionId: null, ids: new Set() };
+      indexCheck(null);
+      state.checkSel = null;
       renderSessions();
       renderSessionHead();
+      renderChecks();
       $('detail').replaceChildren(el('p', { class: 'muted' }, 'Click a node.'));
       await loadGraph(false);
     }).catch((err) => setStatus(err.message, true));
@@ -396,12 +408,17 @@
   async function loadGraph(keep) {
     const id = state.sessionId;
     if (!id) return;
-    const g = await getJSON('/api/sessions/' + encodeURIComponent(id) + '/graph');
+    const base = '/api/sessions/' + encodeURIComponent(id);
+    const [g, rep] = await Promise.all([
+      getJSON(base + '/graph'),
+      getJSON(base + '/check').catch((err) => ({ error: err.message })),
+    ]);
     if (id !== state.sessionId) return;
 
-    const scroll = { triples: $('triples-scroll').scrollTop, detail: $('detail-pane').scrollTop };
+    const scroll = { triples: $('triples-scroll').scrollTop, checks: $('tab-checks').scrollTop, detail: $('detail-pane').scrollTop };
 
     indexGraph(g);
+    indexCheck(rep);
 
     const ids = new Set([...g.observations.map((o) => o.id), ...g.claims.map((c) => c.id), ...g.triples.map((t) => t.id)]);
     state.fresh = new Set();
@@ -412,6 +429,7 @@
     renderGraph(g);
     renderTimeline();
     renderTriples();
+    renderChecks();
     renderReplayBar();
     state.fresh = new Set();
 
@@ -430,8 +448,189 @@
 
     if (keep) {
       $('triples-scroll').scrollTop = scroll.triples;
+      $('tab-checks').scrollTop = scroll.checks;
       $('detail-pane').scrollTop = scroll.detail;
     }
+  }
+
+  // ---- checks ----
+
+  const SEVERITY_RANK = { warning: 1, error: 2 };
+
+  function vkey(v) {
+    return [v.rule, v.claims.join(','), v.observations.join(','), v.witness.join(',')].join('|');
+  }
+
+  // A selected violation that is gone from a reloaded check is dropped.
+  function indexCheck(rep) {
+    state.check = rep;
+    if (!rep) state.checkedAt = null;
+    else if (!rep.error) state.checkedAt = new Date();
+    state.flags = new Map();
+    const vs = (rep && rep.violations) || [];
+    for (const v of vs) {
+      for (const id of [...v.claims, ...v.observations]) {
+        const cur = state.flags.get(id);
+        if (!cur || SEVERITY_RANK[v.severity] > SEVERITY_RANK[cur]) state.flags.set(id, v.severity);
+      }
+    }
+    if (state.checkSel && !vs.some((v) => vkey(v) === state.checkSel)) state.checkSel = null;
+    const v = selectedViolation();
+    state.checkHl = new Set(v ? [...v.claims, ...v.observations, ...v.witness] : []);
+  }
+
+  function selectedViolation() {
+    const vs = (state.check && state.check.violations) || [];
+    return state.checkSel ? vs.find((v) => vkey(v) === state.checkSel) || null : null;
+  }
+
+  // The legend holds each rule's summary, in the words of trace_check.
+  function ruleSummary(id) {
+    for (const dt of document.querySelectorAll('#legend-checks dt')) {
+      if (dt.dataset.rule === id && dt.nextElementSibling) return dt.nextElementSibling.textContent;
+    }
+    return '';
+  }
+
+  function plural(n, word) {
+    return n + ' ' + word + (n === 1 ? '' : 's');
+  }
+
+  function renderChecks() {
+    const box = $('checks');
+    const sum = $('checks-summary');
+    const count = $('checks-count');
+    const rep = state.check;
+    count.textContent = '';
+    count.className = 'tab-count';
+    sum.textContent = '';
+    sum.className = 'small muted';
+    $('checks-ran').textContent = state.checkedAt ? 'checked at ' + clock(state.checkedAt) : '';
+    renderRunCheck();
+    if (!state.sessionId || !rep) {
+      box.replaceChildren(el('p', { class: 'muted' }, state.sessionId ? 'Loading…' : 'No session selected.'));
+      return;
+    }
+    if (rep.error) {
+      box.replaceChildren(el('p', { class: 'error' }, rep.error));
+      return;
+    }
+    const c = rep.counts;
+    if (rep.total) {
+      count.textContent = String(rep.total);
+      count.className = 'tab-count ' + (c.errors ? 'sev-error' : 'sev-warning');
+    }
+    sum.textContent = plural(c.errors, 'error') + ' · ' + plural(c.warnings, 'warning') + (rep.truncated ? ` · ${rep.returned} of ${rep.total} shown` : '');
+    if (!rep.violations.length) {
+      box.replaceChildren(el('p', { class: 'muted' }, 'Every rule holds for this session.'));
+      return;
+    }
+    const groups = [];
+    for (const rc of c.by_rule) {
+      const vs = rep.violations.filter((v) => v.rule === rc.rule);
+      if (!vs.length) continue;
+      const summary = ruleSummary(rc.rule);
+      groups.push(el('section', { class: 'check-group' },
+        el('h3', { class: 'check-head' },
+          el('span', { class: 'badge sev-' + rc.severity }, rc.severity),
+          el('span', null, rc.rule + ' ' + rc.name),
+          el('span', { class: 'small muted' }, plural(rc.count, 'violation') + (rc.enforced ? ' · refused by trace_claim' : ''))),
+        summary ? el('p', { class: 'small muted check-summary' }, summary) : null,
+        el('ul', { class: 'check-list' }, ...vs.map((v) => el('li', null, checkItem(v))))));
+    }
+    box.replaceChildren(...groups);
+    paintCheck();
+  }
+
+  function checkItem(v) {
+    const sep = v.witness_is === 'path' || v.witness_is === 'cycle' ? ' → ' : ', ';
+    const chainEl = el('span', { class: 'check-chain' });
+    v.witness.forEach((id, i) => {
+      if (i) chainEl.append(sep);
+      chainEl.append(nodeRef(id));
+    });
+    if (!v.witness.length) chainEl.append('none');
+    return el('button', { type: 'button', class: 'check-item', 'data-key': vkey(v), onclick: () => selectViolation(v) },
+      el('span', { class: 'check-msg' }, v.message),
+      el('span', { class: 'small' }, el('span', { class: 'muted' }, v.witness_is + ': '), chainEl));
+  }
+
+  // The end of the id on screen, the whole id in the title.
+  function nodeRef(id) {
+    const c = state.claims.get(id);
+    const o = state.observations.get(id);
+    return el('span', { class: 'check-ref', title: id },
+      el('span', { class: 'mono' }, shortIdText(id)), ' ' + (c ? c.kind : o ? o.tool : 'unknown'));
+  }
+
+  function selectViolation(v) {
+    const claim = v.claims.find((id) => state.claims.has(id));
+    const obs = v.observations.find((id) => state.observations.has(id));
+    state.checkSel = vkey(v);
+    if (claim) select('claim', claim, false, true);
+    else if (obs) select('observation', obs, false, true);
+    paintCheck();
+  }
+
+  function paintCheck() {
+    const v = selectedViolation();
+    state.checkHl = new Set(v ? [...v.claims, ...v.observations, ...v.witness] : []);
+    for (const n of $('graph').querySelectorAll('.node')) n.classList.toggle('check-hl', state.checkHl.has(n.getAttribute('data-id')));
+    for (const n of $('timeline').querySelectorAll('.tl-event')) n.classList.toggle('check-hl', state.checkHl.has(n.getAttribute('data-id')));
+    for (const b of $('checks').querySelectorAll('.check-item')) b.classList.toggle('selected', b.dataset.key === state.checkSel);
+  }
+
+  function renderRunCheck() {
+    const b = $('run-check');
+    b.disabled = !state.sessionId || !!state.replay || state.checking;
+    b.textContent = state.checking ? 'Checking…' : 'Run check';
+  }
+
+  // Asks /check alone for the session on screen; the graph is left as it is.
+  function runCheck() {
+    const id = state.sessionId;
+    if (!id || state.replay || state.checking) return;
+    state.checking = true;
+    renderRunCheck();
+    serial(async () => {
+      if (id !== state.sessionId) return;
+      const rep = await getJSON('/api/sessions/' + encodeURIComponent(id) + '/check');
+      if (id !== state.sessionId) return;
+      indexCheck(rep);
+      renderChecks();
+      paintFlags();
+      renderTimeline();
+    }).catch((err) => {
+      if (id !== state.sessionId) return;
+      const sum = $('checks-summary');
+      sum.textContent = 'Check failed: ' + err.message;
+      sum.className = 'small error';
+    }).finally(() => {
+      state.checking = false;
+      renderRunCheck();
+    });
+  }
+
+  // Redraws the badges of the graph nodes in place; the timeline redraws its own.
+  function paintFlags() {
+    for (const [id, node] of state.graphEls.nodes) {
+      const body = node.querySelector('.node-body');
+      if (!body) continue;
+      for (const f of body.querySelectorAll('.flag')) f.remove();
+      const flag = flagEl(id, NODE_W - 10, 10, 6);
+      if (flag) body.append(flag);
+    }
+  }
+
+  // A red or amber badge on a node named by a violation.
+  function flagEl(id, cx, cy, r) {
+    const sev = state.flags.get(id);
+    if (!sev) return null;
+    const c = svgEl('circle', { cx, cy, r, class: 'flag flag-' + sev });
+    const tip = svgEl('title');
+    tip.textContent = 'Checks: a violation of severity ' + sev + ' names this node';
+    c.append(tip);
+    return c;
   }
 
   // ---- session data ----
@@ -661,6 +860,7 @@
     const cls = ['node', n.type === 'observation' ? 'node-observation' : 'kind-' + n.data.kind];
     if (state.fresh.has(n.id)) cls.push('fresh');
     if (state.selected && state.selected.id === n.id) cls.push('selected');
+    if (state.checkHl.has(n.id)) cls.push('check-hl');
     const gEl = svgEl('g', { class: cls.join(' '), transform: `translate(${x},${y})`, tabindex: 0, 'data-id': n.id });
     // Scaled when the node appears in a replay; the outer group keeps the position.
     const body = svgEl('g', { class: 'node-body' });
@@ -694,6 +894,8 @@
       }
     }
     body.append(s);
+    const flag = flagEl(n.id, NODE_W - 10, 10, 6);
+    if (flag) body.append(flag);
 
     const tip = svgEl('title');
     tip.textContent = n.type === 'observation' ? n.data.tool + ' ' + n.id : n.data.text;
@@ -1092,8 +1294,11 @@
     if (isFuture(e.id)) cls.push('future');
     if (state.fresh.has(e.id)) cls.push('fresh');
     if (state.selected && state.selected.id === e.id) cls.push('selected');
+    if (state.checkHl.has(e.id)) cls.push('check-hl');
     const g = svgEl('g', { class: cls.join(' '), transform: `translate(${r1(p.x)},${r1(p.y)})`, tabindex: 0, 'data-id': e.id });
     g.append(svgEl('circle', { r: TL.r }));
+    const flag = flagEl(e.id, TL.r - 1, -TL.r + 1, 3.5);
+    if (flag) g.append(flag);
     const label = svgEl('text', { x: TL.r + 5, y: 4, class: 'tl-label' });
     const sid = svgEl('tspan', { class: 'tl-id' });
     sid.textContent = e.sid + ' ';
@@ -1132,6 +1337,7 @@
       if (state.replay || !state.events.length) return;
       state.replay = { k: 0, playing: false, timer: null, note: '' };
       $('refresh').disabled = true;
+      renderRunCheck();
       markUpdated();
       seek(0, true);
     });
@@ -1143,6 +1349,7 @@
     clearTimeout(r.timer);
     state.replay = null;
     $('refresh').disabled = false;
+    renderRunCheck();
     paintGraphState();
     renderTimeline();
     renderReplayBar();
@@ -1342,8 +1549,13 @@
   // ---- details ----
 
   // follow: driven by the replay, which leaves the Details pane as the user set it.
-  function select(type, id, follow) {
+  // fromCheck: selected from a violation, whose highlight stays.
+  function select(type, id, follow, fromCheck) {
     state.selected = { type, id };
+    if (!fromCheck && state.checkSel) {
+      state.checkSel = null;
+      paintCheck();
+    }
     if (!follow) setDetailCollapsed(false);
     highlight(id);
     $('detail-pane').scrollTop = 0;
@@ -1649,9 +1861,12 @@
       indexGraph(empty);
       state.graph = null;
       state.selected = null;
+      state.checkSel = null;
+      indexCheck(null);
       renderGraph(empty);
       renderTimeline();
       renderTriples();
+      renderChecks();
       renderReplayBar();
       $('detail').replaceChildren(el('p', { class: 'muted' }, 'Click a node.'));
     }
@@ -1731,6 +1946,15 @@
 
   for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
   $('triple-filter').addEventListener('input', renderTriples);
+  $('run-check').addEventListener('click', runCheck);
+  // R runs the check from the Checks tab; Escape is left to the replay.
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.key !== 'r' && ev.key !== 'R') || ev.altKey || ev.ctrlKey || ev.metaKey || $('tab-checks').hidden) return;
+    const t = ev.target instanceof Element ? ev.target : null;
+    if (t && t.closest('input, select, textarea, [contenteditable]')) return;
+    ev.preventDefault();
+    runCheck();
+  });
   $('refresh').addEventListener('click', refresh);
   $('live').addEventListener('change', (ev) => setLive(ev.target.checked));
   $('toggle-detail').addEventListener('click', () => setDetailCollapsed(!$('layout').classList.contains('detail-collapsed')));
@@ -1746,6 +1970,7 @@
   setDetailCollapsed(load('detailCollapsed', '0') === '1');
   state.live = load('live', '1') !== '0';
   $('live').checked = state.live;
+  renderChecks();
   showTab(load('tab', 'graph'));
 
   refresh().then(() => { if (state.live) schedule(POLL_MS); });
