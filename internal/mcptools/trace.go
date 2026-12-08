@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+	"github.com/sebdraven/mcp-drakkar/internal/muninn/check"
 	"github.com/sebdraven/mcp-drakkar/internal/service"
 )
 
@@ -57,7 +59,9 @@ func registerTrace(s *mcp.Server, svc *service.Service) {
 			"A native anchor carries elf, elf_sha256, arch and address, the virtual address as Drakkar reports it, load base 0, never rebased, and apk_sha256 unless the sample is a raw ELF. A resource anchor carries apk_sha256 and entry. " +
 			"The anchor's sample hash must be the SHA-256 of a file passed to drakkar in the cited observation, which the server hashed: apk_sha256 when given, otherwise dex_sha256 or elf_sha256 of the raw file. " +
 			"An observation with no hashed file input, such as a call on a directory, cannot carry an anchor. " +
-			"Every SHA-256 is whole, 64 lowercase hex characters. A refusal lists every violation; nothing is stored then. A stored claim is never modified: withdraw it with trace_retract.",
+			"Every SHA-256 is whole, 64 lowercase hex characters. " +
+			"Three rules of trace_check are enforced here too: a fact cannot cite a hypothesis in derives_from (R3), record an inference instead; nothing cited may have been created after the claim (R5); derives_from cannot close a cycle (R1). " +
+			"A refusal lists every violation; nothing is stored then. A stored claim is never modified: withdraw it with trace_retract.",
 	}, t.claim)
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -78,6 +82,30 @@ func registerTrace(s *mcp.Server, svc *service.Service) {
 			"Retractions and claims without anchor are left out; they stay in trace_export. Native addresses assume an image base of 0x0. " +
 			"It is written as annotations-<session_id>.json next to the SQLite file of Muninn, the reasoning record; the answer gives its path and the counts. Any session can be exported, whoever holds it; session omitted means this connection's current session, and session_id is still accepted as an alias of session.",
 	}, t.exportAnnotations)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "trace_check",
+		Description: checkDescription(),
+	}, t.checkSession)
+}
+
+// checkDescription states every rule in the words of the viewer's legend.
+func checkDescription() string {
+	var b strings.Builder
+	b.WriteString("Check a whole session of Muninn, the reasoning record: rules evaluated over its observations, claims and triples, each violation given with its rule, severity, message, the claims and observations involved, and the witness chain that shows it, every id whole; witness_is says how to read the witness (path, cycle, reached, bases or claims). " +
+		"Read only. Any session can be checked, whoever holds it; session omitted means this connection's current session, and session_id is still accepted as an alias of session. Rules:\n")
+	for _, r := range check.Rules {
+		enforced := ""
+		if r.Enforced {
+			enforced = ", refused by trace_claim"
+		}
+		fmt.Fprintf(&b, "%s %s (%s%s): %s\n", r.ID, r.Name, r.Severity, enforced, r.Summary)
+	}
+	b.WriteString("Rules refused by trace_claim are enforced when a claim is stored; claims stored before are never rewritten, and are reported here. " +
+		"A warning is not a fault in itself: an open hypothesis is legitimate, and a warning says where the reasoning rests on one, or on something weak or withdrawn; an error is a broken record. " +
+		"The answer gives session_id, the counts per rule and severity, exact, and the violations, errors first, cut at max_rows with the exact totals in a note. " +
+		"Call it before trace_session_close and before an export meant for another agent.")
+	return b.String()
 }
 
 type SessionStartInput struct {
@@ -142,6 +170,12 @@ func sessionArg(session, sessionID string) (string, error) {
 		return session, nil
 	}
 	return sessionID, nil
+}
+
+type CheckInput struct {
+	Session   string `json:"session,omitempty" jsonschema:"the session to check, whoever holds it; omitted, this connection's current session"`
+	SessionID string `json:"session_id,omitempty" jsonschema:"accepted alias of session"`
+	MaxRows   *int   `json:"max_rows,omitempty" jsonschema:"how many violations to return inline, errors first; the counts and the note stay exact"`
 }
 
 type ExportOutput struct {
@@ -310,4 +344,23 @@ func (t *trace) exportAnnotations(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, nil, err
 	}
 	return nil, &AnnotationsOutput{Path: path, SessionID: sess.ID, Counts: AnnotationsCounts{Targets: len(an.Targets), Annotations: len(an.Annotations)}}, nil
+}
+
+func (t *trace) checkSession(ctx context.Context, _ *mcp.CallToolRequest, in CheckInput) (*mcp.CallToolResult, *check.Report, error) {
+	if t.store == nil {
+		return nil, nil, errMuninnOff
+	}
+	id, err := sessionArg(in.Session, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, err := t.session(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	rep, err := check.Session(ctx, t.store, sess.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, rep.Cut(service.ClampRows(in.MaxRows)), nil
 }
