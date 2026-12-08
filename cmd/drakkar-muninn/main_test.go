@@ -8,10 +8,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sebdraven/mcp-drakkar/internal/mcptools"
 	"github.com/sebdraven/mcp-drakkar/internal/muninn"
+	"github.com/sebdraven/mcp-drakkar/internal/muninn/check"
+	"github.com/sebdraven/mcp-drakkar/internal/service"
 	"github.com/sebdraven/mcp-drakkar/internal/version"
 )
 
@@ -177,11 +182,96 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+// The route and trace_check answer the same for the same session.
+func TestCheckRouteAnswersAsTraceCheck(t *testing.T) {
+	path, session, _, _ := seed(t)
+	ctx := context.Background()
+	w, err := muninn.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	h, err := w.AddClaim(ctx, "seed-owner", session, muninn.ClaimInput{Text: "a dropper", Kind: muninn.KindHypothesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AddClaim(ctx, "seed-owner", session, muninn.ClaimInput{Text: "it is a dropper", Kind: muninn.KindConclusion, DerivesFrom: []string{h.ID}}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := service.New(service.DefaultTimeouts())
+	svc.UseMuninn(w)
+	server := mcp.NewServer(&mcp.Implementation{Name: "drakkar", Version: "test"}, nil)
+	mcptools.Register(server, svc)
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := server.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "trace_check", Arguments: map[string]any{"session": session}})
+	if err != nil || res.IsError {
+		t.Fatalf("trace_check: err=%v result=%+v", err, res)
+	}
+	raw, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var viaTool, viaHTTP check.Report
+	if err := json.Unmarshal(raw, &viaTool); err != nil {
+		t.Fatal(err)
+	}
+
+	h2 := readOnlyHandler(t, path)
+	rec, _ := get(t, h2, "GET", "/api/sessions/"+session+"/check", "127.0.0.1:8765")
+	if rec.Code != 200 {
+		t.Fatalf("/check: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &viaHTTP); err != nil {
+		t.Fatal(err)
+	}
+	if viaHTTP.Total != 2 || !reflect.DeepEqual(viaTool, viaHTTP) {
+		t.Errorf("/check answered\n%+v\ntrace_check answered\n%+v", viaHTTP, viaTool)
+	}
+
+	rec, body := get(t, h2, "GET", "/api/sessions/nope/check", "127.0.0.1:8765")
+	if rec.Code != 404 || body["error"] == nil {
+		t.Errorf("unknown session: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The legend states each rule in the words of trace_check.
+func TestLegendStatesEveryCheckRule(t *testing.T) {
+	path, _, _, _ := seed(t)
+	h := readOnlyHandler(t, path)
+	rec, _ := get(t, h, "GET", "/", "127.0.0.1:8765")
+	page := rec.Body.String()
+	for _, r := range check.Rules {
+		if !strings.Contains(page, `data-rule="`+r.ID+`"`) || !strings.Contains(page, "<dd>"+r.Summary+"</dd>") {
+			t.Errorf("the legend does not state %s as %q", r.ID, r.Summary)
+		}
+	}
+	for _, want := range []string{`id="tab-checks"`, `data-tab="checks"`, `id="run-check"`, `id="checks-ran"`, "A warning is not a fault in itself: an open hypothesis is legitimate"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html has no %s", want)
+		}
+	}
+	rec, _ = get(t, h, "GET", "/app.js", "127.0.0.1:8765")
+	if !strings.Contains(rec.Body.String(), "'/check'") {
+		t.Error("app.js does not read /check")
+	}
+}
+
 func TestAPIHasNoWriteRoute(t *testing.T) {
 	path, session, _, _ := seed(t)
 	h := readOnlyHandler(t, path)
 	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
-		for _, target := range []string{"/api/sessions", "/api/sessions/" + session + "/graph", "/"} {
+		for _, target := range []string{"/api/sessions", "/api/sessions/" + session + "/graph", "/api/sessions/" + session + "/check", "/"} {
 			rec, body := get(t, h, method, target, "127.0.0.1:8765")
 			if rec.Code != http.StatusMethodNotAllowed || body["error"] == nil {
 				t.Errorf("%s %s: %d %s", method, target, rec.Code, rec.Body)
