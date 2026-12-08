@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.0]
+
 ### Added
 
 - Muninn graph checker, `internal/muninn/check`: a session's observations,
@@ -40,6 +42,12 @@
   clock skew or imported data can produce, and a derivation that would close
   a cycle (R1), which a fresh claim cannot do and is asserted anyway. Claims
   stored before are not rewritten; `trace_check` reports them.
+
+### Fixed
+
+- The export ordering test freezes time before recording its observation and
+  advances it explicitly for the final claim, preserving its ordering checks
+  while respecting R5 chronology.
 
 ## [0.22.0]
 
